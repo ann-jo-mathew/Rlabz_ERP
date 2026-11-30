@@ -14,7 +14,7 @@ return new class extends Migration
             $table->decimal('weight_percentage', 5, 2)->nullable();
             $table->string('module_name', 150);
             $table->text('description')->nullable();
-            $table->enum('status', ['not_started', 'in_progress', 'completed']);
+            $table->enum('status', ['not_started', 'assigned', 'in_progress', 'completed'])->default('not_started');
             $table->foreignId('created_by')->constrained('users');
             $table->timestamps();
 
