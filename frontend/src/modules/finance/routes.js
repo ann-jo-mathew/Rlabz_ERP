@@ -31,6 +31,12 @@ const routes = [
         component: () => import('./views/StudentPayroll.js')
       },
       {
+        path: 'design-payroll',
+        name: 'finance-design-payroll',
+        title: 'DESIGN PAYROLL',
+        component: () => import('./views/DesignPayroll.js')
+      },
+      {
         path: 'faculty-costs',
         name: 'finance-faculty-costs',
         component: () => import('./views/FacultyCosts.js')

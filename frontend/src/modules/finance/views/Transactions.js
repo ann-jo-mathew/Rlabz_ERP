@@ -147,6 +147,7 @@ export async function Transactions(route, router) {
               <option value="All">All Types</option>
               <option value="Client Payment">Client Payment</option>
               <option value="Student Payroll">Student Payroll</option>
+              <option value="Design Payroll">Design Payroll</option>
               <option value="Faculty/Resource">Faculty/Resource</option>
               <option value="Marketing Expense">Marketing Expense</option>
               <option value="Hosting & Domain">Hosting & Domain</option>

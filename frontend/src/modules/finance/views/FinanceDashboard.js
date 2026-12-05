@@ -324,6 +324,11 @@ export async function FinanceDashboard(route, router) {
             <span class="leg-pct">${fmt(summary.totalFaculty)}</span>
           </div>
           <div class="fin-legend-item">
+            <span class="fin-legend-dot" style="background:#6366f1"></span>
+            <span class="leg-label">Design Payroll</span>
+            <span class="leg-pct">${fmt(summary.totalDesignPayroll || 0)}</span>
+          </div>
+          <div class="fin-legend-item">
             <span class="fin-legend-dot" style="background:#80CBC4"></span>
             <span class="leg-label">Hosting &amp; Other Costs</span>
             <span class="leg-pct">${fmt(summary.totalOtherExpenses)}</span>
@@ -476,10 +481,10 @@ export async function FinanceDashboard(route, router) {
   new Chart(container.querySelector('#donut-chart'), {
     type: 'doughnut',
     data: {
-      labels: ['Student Payroll', 'Faculty/Resource', 'Hosting & Other', 'Maintenance & Support'],
+      labels: ['Student Payroll', 'Faculty/Resource', 'Design Payroll', 'Hosting & Other', 'Maintenance & Support'],
       datasets: [{
-        data: [summary.totalPayroll, summary.totalFaculty, summary.totalOtherExpenses, summary.totalMaintenance || 0],
-        backgroundColor: ['#004D40', '#26A69A', '#80CBC4', '#f59e0b'],
+        data: [summary.totalPayroll, summary.totalFaculty, summary.totalDesignPayroll || 0, summary.totalOtherExpenses, summary.totalMaintenance || 0],
+        backgroundColor: ['#004D40', '#26A69A', '#6366f1', '#80CBC4', '#f59e0b'],
         borderWidth: 2,
         borderColor: '#ffffff',
         hoverOffset: 8,

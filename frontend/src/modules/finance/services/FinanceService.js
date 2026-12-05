@@ -185,6 +185,41 @@ class FinanceService {
   async renewSsl(hostingChargeId, data) {
     return this._fetch(`/finance/hosting-charges/${hostingChargeId}/renew`, { method: 'POST', body: JSON.stringify(data) });
   }
+
+  // ── Design Payroll, Global Design Budget & Deliverable Rate Card ──
+  async getDesignBudget() {
+    return await this._fetch('/finance/design-budget') || {
+      total_allocated: 0,
+      total_paid: 0,
+      remaining_budget: 0,
+      history: []
+    };
+  }
+
+  async addDesignBudget(data) {
+    return this._fetch('/finance/design-budget', { method: 'POST', body: JSON.stringify(data) });
+  }
+
+  async getDesignRates() {
+    return await this._fetch('/finance/design-rates') || { rates: [], history: [] };
+  }
+
+  async updateDesignRates(data) {
+    return this._fetch('/finance/design-rates', { method: 'POST', body: JSON.stringify(data) });
+  }
+
+  async getDesignPayments() {
+    return await this._fetch('/finance/design-payments') || {
+      students: [],
+      budget: { total_allocated: 0, total_paid: 0, remaining_budget: 0, history: [] },
+      rates: [],
+      eligible_designers: []
+    };
+  }
+
+  async recordDesignPayment(data) {
+    return this._fetch('/finance/design-payments', { method: 'POST', body: JSON.stringify(data) });
+  }
 }
 
 export const financeService = new FinanceService();

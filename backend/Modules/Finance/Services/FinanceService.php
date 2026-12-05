@@ -6,14 +6,28 @@ use Modules\Finance\Models\ProjectFinance;
 use Modules\Finance\Models\Invoice;
 use Modules\Finance\Models\StudentPayment;
 use Modules\Finance\Models\HostingCharge;
+use Modules\Finance\Models\DesignBudgetAllocation;
+use Modules\Finance\Models\DesignRate;
+use Modules\Finance\Models\DesignRateHistory;
+use Modules\Finance\Models\DesignPayment;
 use Modules\Dashboard\Models\Notification;
 use Modules\Project\Models\Project;
 use Modules\Project\Models\Task;
+use Illuminate\Support\Facades\Schema;
 use Carbon\Carbon;
 use DB;
 
 class FinanceService
 {
+    public const DESIGN_WORK_TYPES = [
+        'poster'          => 'Poster / Static Graphic',
+        'social_creative' => 'Social Media Creative',
+        'video_motion'    => 'Video / Reel / Motion Graphic',
+        'presentation'    => 'Presentation / Document',
+        'other'           => 'Other Work',
+    ];
+
+    public const DESIGN_VERIFIED_STATUSES = ['Approved', 'Closed'];
     // ─────────────────────────────────────────────────────────────────────────
     // BUSINESS VALIDATION RULES
     // ─────────────────────────────────────────────────────────────────────────
@@ -196,10 +210,13 @@ class FinanceService
         $maintenanceCharges = \Modules\Finance\Models\MaintenanceSupportCharge::sum('amount');
         $studentPayments = StudentPayment::sum('amount');
         $facultyPayments = \Modules\Finance\Models\FacultyPayment::sum('amount');
+        $designPayments = Schema::hasTable('design_payments')
+            ? (float) DesignPayment::sum('amount')
+            : 0.0;
         $marketingExpenses = \Modules\Finance\Models\MarketingExpense::sum('amount');
 
         $totalOtherExpenses = $hostingCharges + $sslRenewals + $maintenanceCharges + $marketingExpenses;
-        $totalExpenses = $studentPayments + $facultyPayments + $totalOtherExpenses;
+        $totalExpenses = $studentPayments + $facultyPayments + $designPayments + $totalOtherExpenses;
 
         // Total Profit = Total Revenue/Billing - Total Costs.
         $totalProfit = $totalInvoiced - $totalExpenses;
@@ -214,6 +231,7 @@ class FinanceService
             'pendingFromClient' => max(0, round($totalInvoiced - $totalCollected, 2)),
             'totalPayroll' => round($studentPayments, 2),
             'totalFaculty' => round($facultyPayments, 2),
+            'totalDesignPayroll' => round($designPayments, 2),
             // totalOtherExpenses = hosting + ssl renewals only (NOT maintenance, which is separate)
             'totalOtherExpenses' => round($hostingCharges + $sslRenewals, 2),
             'totalMaintenance' => round($maintenanceCharges, 2),
@@ -459,6 +477,12 @@ class FinanceService
             ->select('marketing_expenses.*', 'projects.title as project_name', 'projects.id as project_id')
             ->get();
 
+        $designPayments = Schema::hasTable('design_payments')
+            ? DesignPayment::leftJoin('users', 'design_payments.student_id', '=', 'users.id')
+                ->select('design_payments.*', 'users.name as student_name')
+                ->get()
+            : collect();
+
         $transactions = [];
         
         foreach ($clientPayments as $cp) {
@@ -564,6 +588,27 @@ class FinanceService
                 'type' => 'Marketing Expense',
                 'desc' => $desc,
                 'amount' => (float) $me->amount,
+                'incomeExpense' => 'Expense',
+                'status' => 'Completed'
+            ];
+        }
+
+        foreach ($designPayments as $dp) {
+            $txnDate = $dp->payment_date;
+            if ($txnDate instanceof \DateTimeInterface) {
+                $txnDate = $txnDate->format('Y-m-d');
+            } elseif (!$txnDate && $dp->created_at) {
+                $txnDate = $dp->created_at instanceof \DateTimeInterface ? $dp->created_at->format('Y-m-d') : (string) $dp->created_at;
+            }
+
+            $transactions[] = [
+                'id' => 'DP-' . $dp->id,
+                'date' => $txnDate ?: date('Y-m-d'),
+                'projectId' => null,
+                'projectName' => 'Design Studio',
+                'type' => 'Design Payroll',
+                'desc' => 'Design Payroll: ' . ($dp->student_name ?? 'Designer') . ($dp->notes ? ' (' . $dp->notes . ')' : ''),
+                'amount' => (float) $dp->amount,
                 'incomeExpense' => 'Expense',
                 'status' => 'Completed'
             ];
@@ -749,5 +794,428 @@ class FinanceService
 
         $completedTasks = Task::where('project_id', $projectId)->where('status', 'completed')->count();
         return round(($completedTasks / $totalTasks) * 100, 2);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // DESIGN PAYROLL, GLOBAL DESIGN BUDGET POOL & DELIVERABLE RATE CARD
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Ensure all 5 canonical design deliverable rate rows exist.
+     */
+    public function ensureDesignRatesExist(): void
+    {
+        $existingKeys = DesignRate::pluck('work_type')->toArray();
+        $now = now();
+
+        foreach (self::DESIGN_WORK_TYPES as $workType => $label) {
+            if (!in_array($workType, $existingKeys, true)) {
+                DesignRate::create([
+                    'work_type'  => $workType,
+                    'label'      => $label,
+                    'unit_rate'  => 0,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ]);
+            }
+        }
+    }
+
+    /**
+     * Global Design Budget pool totals and chronological top-up history.
+     */
+    public function getDesignBudgetSummary(): array
+    {
+        $totalAllocated = round((float) DesignBudgetAllocation::sum('amount_added'), 2);
+        $totalPaid = round((float) DesignPayment::sum('amount'), 2);
+        $remainingBudget = round($totalAllocated - $totalPaid, 2);
+
+        $history = DesignBudgetAllocation::leftJoin('users', 'design_budget_allocations.created_by', '=', 'users.id')
+            ->select('design_budget_allocations.*', 'users.name as created_by_name')
+            ->orderBy('design_budget_allocations.id', 'desc')
+            ->get()
+            ->map(function ($row) {
+                return [
+                    'id'              => $row->id,
+                    'amount_added'    => (float) $row->amount_added,
+                    'previous_total'  => (float) $row->previous_total,
+                    'new_total'       => (float) $row->new_total,
+                    'note'            => $row->note,
+                    'created_by'      => $row->created_by,
+                    'created_by_name' => $row->created_by_name ?? 'Finance Admin',
+                    'created_at'      => $row->created_at,
+                ];
+            })
+            ->values();
+
+        return [
+            'total_allocated'  => $totalAllocated,
+            'total_paid'       => $totalPaid,
+            'remaining_budget' => $remainingBudget,
+            'history'          => $history,
+        ];
+    }
+
+    /**
+     * Add funds / top up the global Design Budget pool.
+     */
+    public function addDesignBudget(float $amountAdded, ?string $note, ?int $userId): array
+    {
+        DB::transaction(function () use ($amountAdded, $note, $userId) {
+            $previousTotal = round((float) DesignBudgetAllocation::lockForUpdate()->sum('amount_added'), 2);
+            $newTotal = round($previousTotal + $amountAdded, 2);
+
+            DesignBudgetAllocation::create([
+                'amount_added'   => round($amountAdded, 2),
+                'previous_total' => $previousTotal,
+                'new_total'      => $newTotal,
+                'note'           => $note ?: null,
+                'created_by'     => $userId,
+            ]);
+        });
+
+        return $this->getDesignBudgetSummary();
+    }
+
+    /**
+     * Fetch active deliverable unit rates for all 5 work types and change history.
+     */
+    public function getDesignRatesWithHistory(): array
+    {
+        $this->ensureDesignRatesExist();
+
+        $rateRows = DesignRate::all()->keyBy('work_type');
+        $rates = [];
+        foreach (self::DESIGN_WORK_TYPES as $workType => $label) {
+            $row = $rateRows->get($workType);
+            $rates[] = [
+                'id'         => $row?->id,
+                'work_type'  => $workType,
+                'label'      => $row?->label ?? $label,
+                'unit_rate'  => (float) ($row?->unit_rate ?? 0),
+                'updated_at' => $row?->updated_at,
+            ];
+        }
+
+        $history = DesignRateHistory::leftJoin('users', 'design_rate_histories.changed_by', '=', 'users.id')
+            ->select('design_rate_histories.*', 'users.name as changed_by_name')
+            ->orderBy('design_rate_histories.id', 'desc')
+            ->get()
+            ->map(function ($row) {
+                return [
+                    'id'              => $row->id,
+                    'work_type'       => $row->work_type,
+                    'label'           => self::DESIGN_WORK_TYPES[$row->work_type] ?? $row->work_type,
+                    'old_rate'        => (float) $row->old_rate,
+                    'new_rate'        => (float) $row->new_rate,
+                    'changed_by'      => $row->changed_by,
+                    'changed_by_name' => $row->changed_by_name ?? 'Finance Admin',
+                    'created_at'      => $row->created_at,
+                ];
+            })
+            ->values();
+
+        return [
+            'rates'   => $rates,
+            'history' => $history,
+        ];
+    }
+
+    /**
+     * Update one or more deliverable unit rates and log changes to history.
+     *
+     * @param  array<string, numeric>  $ratesMap
+     */
+    public function updateDesignRates(array $ratesMap, ?int $userId): array
+    {
+        DB::transaction(function () use ($ratesMap, $userId) {
+            $this->ensureDesignRatesExist();
+
+            foreach ($ratesMap as $workType => $newRate) {
+                if (!array_key_exists($workType, self::DESIGN_WORK_TYPES)) {
+                    continue;
+                }
+
+                $rateRow = DesignRate::where('work_type', $workType)->lockForUpdate()->first();
+                if (!$rateRow) {
+                    continue;
+                }
+
+                $oldVal = round((float) $rateRow->unit_rate, 2);
+                $newVal = round((float) $newRate, 2);
+
+                if ($oldVal !== $newVal) {
+                    $rateRow->unit_rate = $newVal;
+                    $rateRow->save();
+
+                    DesignRateHistory::create([
+                        'work_type'  => $workType,
+                        'old_rate'   => $oldVal,
+                        'new_rate'   => $newVal,
+                        'changed_by' => $userId,
+                    ]);
+                }
+            }
+        });
+
+        return $this->getDesignRatesWithHistory();
+    }
+
+    /**
+     * Build deliverable breakdown and expected amount for a single student.
+     *
+     * @param  array<string, int>    $verifiedCountsByType
+     * @param  array<string, float>  $ratesByType
+     */
+    protected function buildDesignBreakdown(array $verifiedCountsByType, array $ratesByType): array
+    {
+        $items = [];
+        $summaryParts = [];
+        $expectedAmount = 0.0;
+        $totalVerified = 0;
+
+        foreach (self::DESIGN_WORK_TYPES as $workType => $label) {
+            $count = (int) ($verifiedCountsByType[$workType] ?? 0);
+            $unitRate = (float) ($ratesByType[$workType] ?? 0);
+            $subtotal = round($count * $unitRate, 2);
+
+            if ($count > 0) {
+                $totalVerified += $count;
+                $expectedAmount += $subtotal;
+                $shortName = match ($workType) {
+                    'poster'          => $count === 1 ? 'Poster' : 'Posters',
+                    'social_creative' => $count === 1 ? 'Social' : 'Socials',
+                    'video_motion'    => $count === 1 ? 'Video' : 'Videos',
+                    'presentation'    => $count === 1 ? 'Deck' : 'Decks',
+                    default           => $count === 1 ? 'Other' : 'Others',
+                };
+                $summaryParts[] = "{$count} {$shortName}";
+            }
+
+            $items[] = [
+                'work_type' => $workType,
+                'label'     => $label,
+                'count'     => $count,
+                'unit_rate' => $unitRate,
+                'subtotal'  => $subtotal,
+            ];
+        }
+
+        return [
+            'items'                  => $items,
+            'verified_counts'        => $verifiedCountsByType,
+            'verified_tickets_count' => $totalVerified,
+            'expected_amount'        => round($expectedAmount, 2),
+            'breakdown_summary'      => !empty($summaryParts) ? implode(', ', $summaryParts) : 'No verified deliverables',
+        ];
+    }
+
+    /**
+     * Design payroll ledger: expected earnings from Design Head verified tickets,
+     * payouts made, remaining payable, budget summary, and active rates.
+     */
+    public function getDesignPayrollSummary(): array
+    {
+        $this->ensureDesignRatesExist();
+        $ratesByType = DesignRate::pluck('unit_rate', 'work_type')
+            ->map(fn ($v) => (float) $v)
+            ->toArray();
+
+        $verifiedCountsMap = [];
+        $pendingCountsMap = [];
+
+        if (Schema::hasTable('design_tickets')) {
+            $verifiedRows = DB::table('design_tickets')
+                ->whereNotNull('assigned_to')
+                ->whereIn('status', self::DESIGN_VERIFIED_STATUSES)
+                ->select('assigned_to', 'work_type', DB::raw('COUNT(*) as ticket_count'))
+                ->groupBy('assigned_to', 'work_type')
+                ->get();
+
+            foreach ($verifiedRows as $row) {
+                $uid = (int) $row->assigned_to;
+                $verifiedCountsMap[$uid][$row->work_type] = (int) $row->ticket_count;
+            }
+
+            $pendingRows = DB::table('design_tickets')
+                ->whereNotNull('assigned_to')
+                ->whereNotIn('status', array_merge(self::DESIGN_VERIFIED_STATUSES, ['Cancelled']))
+                ->select('assigned_to', DB::raw('COUNT(*) as pending_count'))
+                ->groupBy('assigned_to')
+                ->get();
+
+            foreach ($pendingRows as $row) {
+                $pendingCountsMap[(int) $row->assigned_to] = (int) $row->pending_count;
+            }
+        }
+
+        $paymentRows = DesignPayment::leftJoin('users as payers', 'design_payments.paid_by', '=', 'payers.id')
+            ->select('design_payments.*', 'payers.name as paid_by_name')
+            ->orderBy('design_payments.payment_date', 'desc')
+            ->orderBy('design_payments.id', 'desc')
+            ->get();
+
+        $paymentsByStudent = [];
+        $paidTotalsByStudent = [];
+        $lastPaymentDateByStudent = [];
+
+        foreach ($paymentRows as $p) {
+            $sid = (int) $p->student_id;
+            $amt = (float) $p->amount;
+            $paidTotalsByStudent[$sid] = round(($paidTotalsByStudent[$sid] ?? 0.0) + $amt, 2);
+
+            $pDate = $p->payment_date instanceof \DateTimeInterface
+                ? $p->payment_date->format('Y-m-d')
+                : (string) $p->payment_date;
+
+            if (!isset($lastPaymentDateByStudent[$sid])) {
+                $lastPaymentDateByStudent[$sid] = $pDate;
+            }
+
+            $paymentsByStudent[$sid][] = [
+                'id'           => $p->id,
+                'amount'       => $amt,
+                'payment_date' => $pDate,
+                'notes'        => $p->notes,
+                'paid_by_name' => $p->paid_by_name ?? 'Finance Admin',
+                'breakdown'    => $p->breakdown_json,
+                'created_at'   => $p->created_at,
+            ];
+        }
+
+        // Include students who have verified tickets OR existing design_payments records
+        $studentIds = array_values(array_unique(array_merge(
+            array_keys($verifiedCountsMap),
+            array_keys($paidTotalsByStudent)
+        )));
+
+        $usersMap = [];
+        if (!empty($studentIds)) {
+            $users = DB::table('users')
+                ->leftJoin('student_profiles', 'users.id', '=', 'student_profiles.student_id')
+                ->whereIn('users.id', $studentIds)
+                ->select('users.id', 'users.name', 'users.email', 'users.role', 'student_profiles.designation')
+                ->get();
+            foreach ($users as $u) {
+                $usersMap[(int) $u->id] = $u;
+            }
+        }
+
+        $students = [];
+        foreach ($studentIds as $sid) {
+            $user = $usersMap[$sid] ?? null;
+            $breakdown = $this->buildDesignBreakdown($verifiedCountsMap[$sid] ?? [], $ratesByType);
+            $expectedAmount = $breakdown['expected_amount'];
+            $amountPaid = $paidTotalsByStudent[$sid] ?? 0.0;
+            $remainingPayable = max(0.0, round($expectedAmount - $amountPaid, 2));
+
+            if ($amountPaid <= 0) {
+                $status = 'Pending';
+            } elseif ($remainingPayable <= 0) {
+                $status = 'Paid';
+            } else {
+                $status = 'Partially Paid';
+            }
+
+            $students[] = [
+                'student_id'             => $sid,
+                'user_id'                => $sid,
+                'student_name'           => $user->name ?? "Designer #{$sid}",
+                'email'                  => $user->email ?? null,
+                'role'                   => $user->role ?? 'student',
+                'designation'            => $user && $user->designation ? ucfirst($user->designation) : 'Design Team',
+                'verified_tickets_count' => $breakdown['verified_tickets_count'],
+                'pending_tickets_count'  => $pendingCountsMap[$sid] ?? 0,
+                'verified_counts'        => $breakdown['verified_counts'],
+                'breakdown'              => $breakdown['items'],
+                'breakdown_summary'      => $breakdown['breakdown_summary'],
+                'expected_amount'        => $expectedAmount,
+                'amount_paid'            => $amountPaid,
+                'remaining_payable'      => $remainingPayable,
+                'status'                 => $status,
+                'last_payment_date'      => $lastPaymentDateByStudent[$sid] ?? null,
+                'payments'               => $paymentsByStudent[$sid] ?? [],
+            ];
+        }
+
+        usort($students, fn ($a, $b) => strcmp($a['student_name'], $b['student_name']));
+
+        // Also expose active Design Team members so Finance can record bonus/advance payouts if needed
+        $eligibleDesigners = [];
+        if (Schema::hasTable('design_user_profiles')) {
+            $eligibleDesigners = DB::table('design_user_profiles')
+                ->join('users', 'design_user_profiles.user_id', '=', 'users.id')
+                ->leftJoin('student_profiles', 'users.id', '=', 'student_profiles.student_id')
+                ->select('users.id as student_id', 'users.name', 'users.email', 'users.role', 'student_profiles.designation', 'design_user_profiles.is_active')
+                ->orderBy('users.name')
+                ->get()
+                ->map(fn ($u) => [
+                    'student_id'  => (int) $u->student_id,
+                    'name'        => $u->name,
+                    'email'       => $u->email,
+                    'role'        => $u->role,
+                    'designation' => $u->designation ? ucfirst($u->designation) : 'Design Team',
+                    'is_active'   => (bool) $u->is_active,
+                ])
+                ->values();
+        }
+
+        $ratesBundle = $this->getDesignRatesWithHistory();
+
+        return [
+            'students'           => $students,
+            'budget'             => $this->getDesignBudgetSummary(),
+            'rates'              => $ratesBundle['rates'],
+            'eligible_designers' => $eligibleDesigners,
+        ];
+    }
+
+    /**
+     * Record a Design Payroll payout with a snapshot of verified deliverable counts and rates.
+     */
+    public function recordDesignPayment(int $studentId, float $amount, string $paymentDate, ?string $notes, ?int $paidBy): array
+    {
+        $this->ensureDesignRatesExist();
+        $ratesByType = DesignRate::pluck('unit_rate', 'work_type')
+            ->map(fn ($v) => (float) $v)
+            ->toArray();
+
+        $verifiedCounts = [];
+        if (Schema::hasTable('design_tickets')) {
+            $rows = DB::table('design_tickets')
+                ->where('assigned_to', $studentId)
+                ->whereIn('status', self::DESIGN_VERIFIED_STATUSES)
+                ->select('work_type', DB::raw('COUNT(*) as ticket_count'))
+                ->groupBy('work_type')
+                ->get();
+
+            foreach ($rows as $row) {
+                $verifiedCounts[$row->work_type] = (int) $row->ticket_count;
+            }
+        }
+
+        $breakdown = $this->buildDesignBreakdown($verifiedCounts, $ratesByType);
+        $previousPaid = round((float) DesignPayment::where('student_id', $studentId)->sum('amount'), 2);
+
+        $snapshot = [
+            'verified_tickets_count' => $breakdown['verified_tickets_count'],
+            'expected_amount'        => $breakdown['expected_amount'],
+            'previous_paid'          => $previousPaid,
+            'items'                  => array_values(array_filter($breakdown['items'], fn ($i) => $i['count'] > 0)),
+        ];
+
+        $payment = DesignPayment::create([
+            'student_id'     => $studentId,
+            'amount'         => round($amount, 2),
+            'breakdown_json' => $snapshot,
+            'payment_date'   => $paymentDate,
+            'notes'          => $notes ?: null,
+            'paid_by'        => $paidBy,
+        ]);
+
+        return [
+            'payment' => $payment,
+            'budget'  => $this->getDesignBudgetSummary(),
+        ];
     }
 }

@@ -32,4 +32,13 @@ Route::group(['prefix' => 'finance', 'middleware' => ['auth.jwt']], function () 
     Route::post('/student-hourly-rate', [FinanceController::class, 'updateStudentHourlyRate']);
     Route::get('/ssl-renewal-history', [FinanceController::class, 'getSslRenewalHistory']);
     Route::post('/hosting-charges/{id}/renew', [FinanceController::class, 'renewSsl']);
+
+    // Design Payroll, Global Budget Pool & Deliverable Rate Card
+    Route::get('/design-budget', [FinanceController::class, 'getDesignBudget']);
+    Route::post('/design-budget', [FinanceController::class, 'addDesignBudget']);
+    Route::get('/design-rates', [FinanceController::class, 'getDesignRates']);
+    Route::post('/design-rates', [FinanceController::class, 'updateDesignRates']);
+    Route::put('/design-rates', [FinanceController::class, 'updateDesignRates']);
+    Route::get('/design-payments', [FinanceController::class, 'getDesignPayments']);
+    Route::post('/design-payments', [PaymentController::class, 'recordDesignPayment']);
 });

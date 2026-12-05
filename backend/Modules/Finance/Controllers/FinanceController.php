@@ -370,4 +370,89 @@ class FinanceController extends Controller
         $rate = $setting ? (float) $setting->student_hourly_rate : 0;
         return response()->json(['student_hourly_rate' => $rate]);
     }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Design Payroll, Global Design Budget Pool & Deliverable Rate Card
+    // ─────────────────────────────────────────────────────────────────────────
+
+    public function getDesignBudget()
+    {
+        return response()->json($this->financeService->getDesignBudgetSummary());
+    }
+
+    public function addDesignBudget(Request $request)
+    {
+        $validated = $request->validate([
+            'amount_added' => 'required|numeric|min:0.01',
+            'note'         => 'nullable|string|max:255',
+        ]);
+
+        $summary = $this->financeService->addDesignBudget(
+            (float) $validated['amount_added'],
+            $validated['note'] ?? null,
+            $this->currentUserId($request)
+        );
+
+        return response()->json([
+            'message' => 'Design budget topped up successfully.',
+            ...$summary,
+        ], 201);
+    }
+
+    public function getDesignRates()
+    {
+        return response()->json($this->financeService->getDesignRatesWithHistory());
+    }
+
+    public function updateDesignRates(Request $request)
+    {
+        $rawRates = $request->input('rates');
+        $ratesMap = [];
+
+        if (is_array($rawRates)) {
+            if (array_is_list($rawRates)) {
+                $request->validate([
+                    'rates'               => 'required|array|min:1',
+                    'rates.*.work_type'   => 'required|string',
+                    'rates.*.unit_rate'   => 'required|numeric|min:0',
+                ]);
+                foreach ($rawRates as $item) {
+                    $ratesMap[$item['work_type']] = (float) $item['unit_rate'];
+                }
+            } else {
+                foreach ($rawRates as $workType => $val) {
+                    if (!is_numeric($val) || (float) $val < 0) {
+                        return response()->json(['message' => "Invalid unit rate for {$workType}. Must be a non-negative number."], 422);
+                    }
+                    $ratesMap[$workType] = (float) $val;
+                }
+            }
+        } else {
+            foreach (array_keys(FinanceService::DESIGN_WORK_TYPES) as $wt) {
+                if ($request->has($wt)) {
+                    $val = $request->input($wt);
+                    if (!is_numeric($val) || (float) $val < 0) {
+                        return response()->json(['message' => "Invalid unit rate for {$wt}. Must be a non-negative number."], 422);
+                    }
+                    $ratesMap[$wt] = (float) $val;
+                }
+            }
+        }
+
+        if (empty($ratesMap)) {
+            return response()->json(['message' => 'At least one deliverable unit rate is required.'], 422);
+        }
+
+        $result = $this->financeService->updateDesignRates($ratesMap, $this->currentUserId($request));
+
+        return response()->json([
+            'message' => 'Design deliverable rates updated successfully.',
+            ...$result,
+        ]);
+    }
+
+    public function getDesignPayments()
+    {
+        return response()->json($this->financeService->getDesignPayrollSummary());
+    }
 }

@@ -404,4 +404,35 @@ class PaymentController extends Controller
 
         return response()->json(['message' => 'Invoice created successfully', 'invoice' => $invoice]);
     }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Design Payroll Payment
+    // ─────────────────────────────────────────────────────────────────────────
+    public function recordDesignPayment(Request $request)
+    {
+        if (!$request->has('student_id') && $request->has('user_id')) {
+            $request->merge(['student_id' => $request->input('user_id')]);
+        }
+
+        $validated = $request->validate([
+            'student_id'   => 'required|integer|exists:users,id',
+            'amount'       => 'required|numeric|min:0.01',
+            'payment_date' => 'required|date',
+            'notes'        => 'nullable|string|max:255',
+        ]);
+
+        $result = $this->financeService->recordDesignPayment(
+            (int) $validated['student_id'],
+            (float) $validated['amount'],
+            $validated['payment_date'],
+            $validated['notes'] ?? null,
+            $this->currentUserId($request)
+        );
+
+        return response()->json([
+            'message' => 'Design payroll payment recorded successfully.',
+            'payment' => $result['payment'],
+            'budget'  => $result['budget'],
+        ], 201);
+    }
 }
