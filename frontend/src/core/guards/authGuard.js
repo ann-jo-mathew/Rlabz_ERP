@@ -45,13 +45,11 @@ export function getSafeDefaultRoute(authStore) {
     const targetMod = modules.find(m => m.path === cand || cand.startsWith(m.path));
     if (targetMod) {
       const modName = targetMod.name;
-      const userPerms = authStore.permissions || [];
-      const hasAnyPerm = !targetMod.requiredAnyPermissions || targetMod.requiredAnyPermissions.some(p => userPerms.includes(p));
-      const hasAdminPerm = modName === 'admin' && (userRole === 'admin' || userPerms.includes('admin.manage_users') || userPerms.includes('system.admin'));
-      const hasMod = userModules.includes(modName) || hasAnyPerm || hasAdminPerm;
+      const hasMod = userModules.includes(modName) || (modName === 'admin' && (userRole === 'admin' || authStore.permissions?.includes('admin.manage_users') || authStore.permissions?.includes('system.admin')));
+      const hasAnyPerm = !targetMod.requiredAnyPermissions || targetMod.requiredAnyPermissions.some(p => authStore.permissions?.includes(p));
       const hasRole = !targetMod.allowedRoles || targetMod.allowedRoles.includes(userRole);
       
-      if (hasMod && (hasRole || hasAnyPerm || hasAdminPerm)) {
+      if (hasMod && hasAnyPerm && (hasRole || modName === 'admin')) {
         _routeCache = { token, role, route: cand };
         return cand;
       }
@@ -63,15 +61,12 @@ export function getSafeDefaultRoute(authStore) {
     if (mod.name === 'auth') continue;
     if (mod.name === 'profile') continue;
 
-    const userPerms = authStore.permissions || [];
-    const hasAnyPerm = !mod.requiredAnyPermissions || mod.requiredAnyPermissions.some(p => userPerms.includes(p));
-    const hasAdminPerm = mod.name === 'admin' && (userRole === 'admin' || userPerms.includes('admin.manage_users') || userPerms.includes('system.admin'));
-    const hasMod = userModules.includes(mod.name) || hasAnyPerm || hasAdminPerm;
-    const hasRole = !mod.allowedRoles || mod.allowedRoles.includes(userRole);
-
+    const hasMod = userModules.includes(mod.name) || (mod.name === 'admin' && (userRole === 'admin' || authStore.permissions?.includes('admin.manage_users') || authStore.permissions?.includes('system.admin')));
     if (!hasMod) continue;
-    if (!hasRole && !hasAnyPerm && !hasAdminPerm) continue;
-    if (mod.requiredAnyPermissions && !hasAnyPerm && !hasAdminPerm) continue;
+
+    if (mod.allowedRoles && !mod.allowedRoles.includes(userRole) && mod.name !== 'admin') continue;
+
+    if (mod.requiredAnyPermissions && !mod.requiredAnyPermissions.some(p => authStore.permissions?.includes(p))) continue;
 
     const result = mod.path || MODULE_PATH_MAP[mod.name] || '/profile';
     _routeCache = { token, role, route: result };
@@ -128,24 +123,20 @@ export function authGuard(to, from, next) {
       return next('/login');
     }
 
-    const targetModule = modules.find(m => m.name === to.meta.moduleName);
-    const userPermissions = authStore.permissions || [];
-    const hasMatchingPerm = targetModule?.requiredAnyPermissions && Array.isArray(targetModule.requiredAnyPermissions) && targetModule.requiredAnyPermissions.some(p => userPermissions.includes(p));
-    const hasAdminPerm = to.meta?.moduleName === 'admin' && (authStore.role === 'admin' || userPermissions.includes('admin.manage_users') || userPermissions.includes('system.admin'));
-
-    if (!allowedModules.includes(to.meta.moduleName) && !hasMatchingPerm && !hasAdminPerm) {
+    if (!allowedModules.includes(to.meta.moduleName) && !(to.meta.moduleName === 'admin' && (authStore.role === 'admin' || authStore.permissions?.includes('admin.manage_users') || authStore.permissions?.includes('system.admin')))) {
       return safeRedirect(safeDefaultRoute);
     }
 
     // Check module-level role restrictions from manifest
-    // If a user has the specific required permission, that overrides role limitations
-    const hasRole = !targetModule?.allowedRoles || targetModule.allowedRoles.includes(authStore.role);
-    if (!hasRole && !hasMatchingPerm && !hasAdminPerm) {
+    const targetModule = modules.find(m => m.name === to.meta.moduleName);
+    const hasAdminPerm = to.meta?.moduleName === 'admin' && (authStore.role === 'admin' || authStore.permissions?.includes('admin.manage_users') || authStore.permissions?.includes('system.admin'));
+    if (targetModule && targetModule.allowedRoles && !targetModule.allowedRoles.includes(authStore.role) && !hasAdminPerm) {
       return safeRedirect(safeDefaultRoute);
     }
 
     // Check module-level requiredAnyPermissions from manifest
     if (targetModule && targetModule.requiredAnyPermissions && Array.isArray(targetModule.requiredAnyPermissions)) {
+      const userPermissions = authStore.permissions || [];
       const hasAny = targetModule.requiredAnyPermissions.some(p => userPermissions.includes(p));
       if (!hasAny && !hasAdminPerm) {
         return safeRedirect(safeDefaultRoute);
