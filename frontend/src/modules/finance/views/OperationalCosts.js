@@ -120,13 +120,14 @@ export async function OperationalCosts(route, router) {
     const start = (costsCurrentPage - 1) * itemsPerPage;
     const paginated = filtered.slice(start, start + itemsPerPage);
 
-    tbody.innerHTML = paginated.map(cost => {
+    tbody.innerHTML = paginated.map((cost, index) => {
+      const absIndex = start + index;
       const isExpired = cost.expiryDate && new Date(cost.expiryDate) < new Date();
 
       let displayDetails = cost.details;
       let displayExpiry = fmtDate(cost.expiryDate);
       let statusBadge = '<span class="fin-badge neutral">Active</span>';
-      
+
       if (cost.category_raw === 'ssl') {
         if (cost.domain && cost.domain !== 'Domain not configured') {
           const href = cost.sslData && cost.sslData.ssl_url ? cost.sslData.ssl_url : `https://${cost.domain}`;
@@ -134,10 +135,10 @@ export async function OperationalCosts(route, router) {
         } else {
           displayDetails = `${cost.details}<br><span style="color:var(--text-muted);font-style:italic;">${cost.domain}</span>`;
         }
-        
+
         if (cost.sslData) {
           displayExpiry = cost.sslData.expiry_date ? fmtDate(cost.sslData.expiry_date) : '-';
-          
+
           if (cost.sslData.error) {
             statusBadge = '<span class="fin-badge danger">Unable to Fetch SSL</span>';
           } else if (cost.sslData.status === 'Expired') {
@@ -173,10 +174,10 @@ export async function OperationalCosts(route, router) {
       }
 
       const actionHtml = (cost.category_raw === 'ssl' || cost.category_raw === 'domain' || cost.category_raw === 'hosting') ?
-        `<button class="fin-btn outline sm renew-btn" data-pfid="${cost.pfid}" data-hcid="${cost.hcid}" data-type="${cost.category_raw}" data-provider="${cost.details}">Renew</button>` : '-';
+        `<button class="fin-btn outline sm renew-btn" data-index="${absIndex}" data-pfid="${cost.pfid}" data-hcid="${cost.hcid}" data-type="${cost.category_raw}">Renew</button>` : '-';
 
       return `
-      <tr class="clickable-row" data-pfid="${cost.pfid}" style="cursor: pointer;">
+      <tr class="clickable-row" data-project-id="${cost.projectId}" style="cursor: pointer;">
         <td><div style="font-weight:600">${cost.project}</div></td>
         <td><span class="fin-badge indigo">${cost.category}</span></td>
         <td style="max-width:200px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${displayDetails}</td>
@@ -189,7 +190,7 @@ export async function OperationalCosts(route, router) {
       `;
     }).join('');
 
-    bindRenewEvents();
+    bindRenewEvents(filtered);
 
     const paginationContainer = container.querySelector('#pagination-container-costs');
     paginationContainer.innerHTML = renderPagination(filtered.length, costsCurrentPage, itemsPerPage);
@@ -199,23 +200,31 @@ export async function OperationalCosts(route, router) {
     });
   };
 
-  const bindRenewEvents = () => {
+  const bindRenewEvents = (filteredList = allCosts) => {
     container.querySelectorAll('.renew-btn').forEach(btn => {
-      btn.addEventListener('click', (e) => {
+      btn.addEventListener('click', async (e) => {
         e.stopPropagation();
-        const pfid = btn.dataset.pfid;
+        const absIndex = parseInt(btn.dataset.index, 10);
         const hcid = btn.dataset.hcid;
-        const type = btn.dataset.type;
-        const prov = btn.dataset.provider;
-        openResourceModal(pfid, type, prov, true, hcid);
+        const cost = (!isNaN(absIndex) && filteredList[absIndex] && String(filteredList[absIndex].hcid) === String(hcid))
+          ? filteredList[absIndex]
+          : allCosts.find(c => String(c.hcid) === String(hcid));
+        if (!cost) return;
+
+        btn.disabled = true;
+        try {
+          await openResourceModal(cost.pfid, cost.category_raw, cost.details, true, cost.hcid);
+        } finally {
+          btn.disabled = false;
+        }
       });
     });
 
     container.querySelectorAll('.clickable-row').forEach(row => {
       row.addEventListener('click', () => {
-        const pfid = row.dataset.pfid;
-        if (pfid) {
-          router.push('/finance/projects/' + pfid);
+        const projectId = row.dataset.projectId;
+        if (projectId) {
+          router.push('/finance/projects/' + projectId);
         }
       });
     });
@@ -243,7 +252,8 @@ export async function OperationalCosts(route, router) {
 
             allCosts.push({
               hcid: hc.id,
-              pfid: p.id,
+              projectId: p.id,
+              pfid: pf.id,
               project: projName,
               category: (hc.charge_type || 'hosting').toUpperCase(),
               category_raw: hc.charge_type || 'hosting',
@@ -260,7 +270,9 @@ export async function OperationalCosts(route, router) {
         if (pf.maintenance_support_charges && pf.maintenance_support_charges.length > 0) {
           pf.maintenance_support_charges.forEach(mc => {
             allCosts.push({
-              pfid: p.id,
+              mcid: mc.id,
+              projectId: p.id,
+              pfid: pf.id,
               project: projName,
               category: 'MAINTENANCE & SUPPORT',
               category_raw: 'maintenance',
@@ -395,7 +407,7 @@ export async function OperationalCosts(route, router) {
         </div>
         <div class="fin-form-group">
           <label>Provider / Reference Details</label>
-          <input type="text" class="fin-input" id="rr-ref" value="${defaultProvider}" placeholder="e.g. AWS, GoDaddy, Txn ID">
+          <input type="text" class="fin-input" id="rr-ref" placeholder="e.g. AWS, GoDaddy, Txn ID">
         </div>
         <div class="fin-form-actions" style="margin-top:1rem">
           <button class="fin-btn primary" id="confirm-rr">Save Record</button>
@@ -406,6 +418,11 @@ export async function OperationalCosts(route, router) {
     document.body.appendChild(modal);
 
     const rrProjectSelect = modal.querySelector('#rr-project');
+    const rrTypeSelect = modal.querySelector('#rr-type');
+    const rrRefInput = modal.querySelector('#rr-ref');
+    if (defaultPfId) rrProjectSelect.value = String(defaultPfId);
+    if (defaultType) rrTypeSelect.value = defaultType;
+    rrRefInput.value = defaultProvider || '';
     const rrAmountInput = modal.querySelector('#rr-amount');
     const rrPoolInfoEl = modal.querySelector('#rr-pool-info');
     const rrPoolWarningEl = modal.querySelector('#rr-pool-warning');

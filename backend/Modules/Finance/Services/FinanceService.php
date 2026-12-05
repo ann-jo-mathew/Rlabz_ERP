@@ -134,6 +134,58 @@ class FinanceService
         ];
     }
 
+    /**
+     * Compute Student Allocation pool totals for a project finance record.
+     *
+     * @param  int  $projectFinanceId
+     * @param  int  $projectId
+     * @return array{student_allocation: float, consumed_student_payroll: float, remaining_student_allocation: float}
+     */
+    public function getStudentAllocationPool(int $projectFinanceId, int $projectId): array
+    {
+        $studentAllocation = (float) DB::table('development_allocations')
+            ->where('project_finance_id', $projectFinanceId)
+            ->where('category', 'student')
+            ->sum('amount');
+
+        $consumedStudentPayroll = (float) DB::table('student_payments')
+            ->join('project_student', 'student_payments.project_student_id', '=', 'project_student.id')
+            ->where('project_student.project_id', $projectId)
+            ->sum('student_payments.amount');
+
+        return [
+            'student_allocation'           => round($studentAllocation, 2),
+            'consumed_student_payroll'     => round($consumedStudentPayroll, 2),
+            'remaining_student_allocation' => round($studentAllocation - $consumedStudentPayroll, 2),
+        ];
+    }
+
+    /**
+     * Compute Faculty Allocation pool totals for a project finance record.
+     *
+     * @param  int  $projectFinanceId
+     * @param  int  $projectId
+     * @return array{faculty_allocation: float, consumed_faculty_payroll: float, remaining_faculty_allocation: float}
+     */
+    public function getFacultyAllocationPool(int $projectFinanceId, int $projectId): array
+    {
+        $facultyAllocation = (float) DB::table('development_allocations')
+            ->where('project_finance_id', $projectFinanceId)
+            ->where('category', 'faculty')
+            ->sum('amount');
+
+        $consumedFacultyPayroll = (float) DB::table('faculty_payments')
+            ->join('project_faculty', 'faculty_payments.project_faculty_id', '=', 'project_faculty.id')
+            ->where('project_faculty.project_id', $projectId)
+            ->sum('faculty_payments.amount');
+
+        return [
+            'faculty_allocation'           => round($facultyAllocation, 2),
+            'consumed_faculty_payroll'     => round($consumedFacultyPayroll, 2),
+            'remaining_faculty_allocation' => round($facultyAllocation - $consumedFacultyPayroll, 2),
+        ];
+    }
+
     public function getDashboardSummary()
     {
         $totalInvoiced = Invoice::all()->sum('grand_total');

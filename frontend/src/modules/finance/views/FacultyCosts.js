@@ -8,6 +8,7 @@ export async function FacultyCosts(route, router) {
   setTimeout(updateFinanceSidebar, 0);
 
   const fmt = (n) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
+  const fmtPool = (n) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(n);
   const fmtDate = (d) => {
     if (!d) return '-';
     const dt = new Date(d);
@@ -121,6 +122,7 @@ export async function FacultyCosts(route, router) {
       <!-- Add Faculty Form -->
       <div id="add-fc-form" class="fin-form-section" style="display:none; margin-bottom: 24px;">
         <h3 class="fin-form-title">Record Faculty Payment</h3>
+        <div id="fc-pool-info" style="display:none; font-size:0.825rem; color:var(--text-muted); margin-bottom:0.85rem; padding:0.65rem 0.75rem; background:var(--bg-light, #f8fafc); border:1px solid var(--border-subtle, #e2e8f0); border-radius:6px; line-height:1.55;"></div>
         <div class="fin-grid-2">
           <div>
             <div class="fin-form-group">
@@ -140,6 +142,7 @@ export async function FacultyCosts(route, router) {
             <div class="fin-form-group">
               <label>Amount (₹)</label>
               <input type="number" class="fin-input" id="new-fc-amt" placeholder="0">
+              <div id="fc-pool-warning" style="display:none; background:#fffbeb; color:#92400e; border:1px solid #fde68a; border-radius:6px; padding:0.65rem 0.75rem; font-size:0.8rem; line-height:1.45; margin-top:0.5rem;"></div>
             </div>
             <div class="fin-form-group">
               <label>Payment Date</label>
@@ -203,6 +206,89 @@ export async function FacultyCosts(route, router) {
 
   // Bind UI Events
   const bindEvents = () => {
+    let poolLoaded = false;
+    let facultyAllocation = 0;
+    let consumedFacultyPayroll = 0;
+    let baseRemainingPool = 0;
+
+    const resetPoolState = () => {
+      poolLoaded = false;
+      facultyAllocation = 0;
+      consumedFacultyPayroll = 0;
+      baseRemainingPool = 0;
+      const poolInfoEl = container.querySelector('#fc-pool-info');
+      const poolWarningEl = container.querySelector('#fc-pool-warning');
+      const amtInput = container.querySelector('#new-fc-amt');
+      if (poolInfoEl) {
+        poolInfoEl.style.display = 'none';
+        poolInfoEl.innerHTML = '';
+      }
+      if (poolWarningEl) {
+        poolWarningEl.style.display = 'none';
+        poolWarningEl.innerHTML = '';
+      }
+      if (amtInput) {
+        amtInput.style.borderColor = '';
+      }
+    };
+
+    const updatePoolState = () => {
+      if (!poolLoaded) return;
+      const amtInput = container.querySelector('#new-fc-amt');
+      const poolInfoEl = container.querySelector('#fc-pool-info');
+      const poolWarningEl = container.querySelector('#fc-pool-warning');
+      if (!amtInput || !poolInfoEl || !poolWarningEl) return;
+
+      const rawVal = parseFloat(amtInput.value);
+      const enteredAmount = (!isNaN(rawVal) && rawVal > 0) ? rawVal : 0;
+      const liveRemaining = baseRemainingPool - enteredAmount;
+      const isOver = enteredAmount > 0 && enteredAmount > baseRemainingPool;
+      const remainingColor = liveRemaining < 0 ? '#dc2626' : 'var(--primary)';
+
+      poolInfoEl.innerHTML = `
+        <div style="display:flex; justify-content:space-between; margin-bottom:2px;">
+          <span>Faculty Allocation Pool:</span>
+          <strong style="color:var(--text-main);">${fmtPool(facultyAllocation)}</strong>
+        </div>
+        <div style="display:flex; justify-content:space-between; margin-bottom:2px;">
+          <span>Already Paid (Project Faculty):</span>
+          <span style="color:#ef4444; font-weight:600;">${fmtPool(consumedFacultyPayroll)}</span>
+        </div>
+        <div style="display:flex; justify-content:space-between; border-top:1px solid var(--border-subtle, #e2e8f0); padding-top:4px; margin-top:4px;">
+          <span>Remaining Faculty Pool:</span>
+          <strong style="color:${remainingColor};">${fmtPool(liveRemaining)}</strong>
+        </div>
+      `;
+      poolInfoEl.style.display = 'block';
+
+      if (isOver) {
+        const exceeded = enteredAmount - baseRemainingPool;
+        poolWarningEl.innerHTML = `
+          <div>
+            <strong>⚠ Exceeds Faculty Pool:</strong> This payout goes over the project's Faculty distribution pool by <strong>${fmtPool(exceeded)}</strong>.
+            If you intend to pay this amount, consider redistributing the Development Charges split (Student / Faculty / RLabZ).
+          </div>
+          <button type="button" id="fc-redistribute-split-btn" class="fin-btn outline sm" style="margin-top:0.5rem; background:#fff; border-color:#f59e0b; color:#92400e; font-weight:600;">
+            Redistribute Development Split &rarr;
+          </button>
+        `;
+        poolWarningEl.style.display = 'block';
+        amtInput.style.borderColor = '#f59e0b';
+
+        poolWarningEl.querySelector('#fc-redistribute-split-btn')?.addEventListener('click', () => {
+          if (router && typeof router.push === 'function') {
+            router.push('/finance/cost-distribution');
+          } else {
+            window.location.href = '/finance/cost-distribution';
+          }
+        });
+      } else {
+        poolWarningEl.style.display = 'none';
+        poolWarningEl.innerHTML = '';
+        amtInput.style.borderColor = '';
+      }
+    };
+
     // Forms toggling
     container.querySelector('#add-fc-btn').addEventListener('click', () => {
       container.querySelector('#add-fc-form').style.display = 'block';
@@ -214,12 +300,19 @@ export async function FacultyCosts(route, router) {
       container.querySelector('#new-fc-project').value = '';
       container.querySelector('#new-fc-faculty').innerHTML = '<option value="">Select Project First</option>';
       container.querySelector('#new-fc-faculty').disabled = true;
+      resetPoolState();
     });
 
-    // Populate faculties based on project selection
+    container.querySelector('#new-fc-amt').addEventListener('input', updatePoolState);
+
+    // Populate faculties & load faculty allocation pool based on project selection
     container.querySelector('#new-fc-project').addEventListener('change', async (e) => {
       const pId = e.target.value;
       const fSelect = container.querySelector('#new-fc-faculty');
+      const poolInfoEl = container.querySelector('#fc-pool-info');
+
+      resetPoolState();
+
       if (!pId) {
         fSelect.innerHTML = '<option value="">Select Project First</option>';
         fSelect.disabled = true;
@@ -228,17 +321,50 @@ export async function FacultyCosts(route, router) {
       fSelect.innerHTML = '<option value="">Loading...</option>';
       fSelect.disabled = true;
 
-      try {
-        const facs = await financeService.getProjectFaculties(pId);
-        if (facs && facs.length > 0) {
-          fSelect.innerHTML = facs.map(f => `<option value="${f.project_faculty_id}">${f.resource_name}</option>`).join('');
-          fSelect.disabled = false;
-        } else {
-          fSelect.innerHTML = '<option value="">No faculty assigned</option>';
-        }
-      } catch (err) {
-        fSelect.innerHTML = '<option value="">Error loading</option>';
+      if (poolInfoEl) {
+        poolInfoEl.innerHTML = '<span class="fin-spinner" style="margin-right:6px"></span> Loading project faculty allocation pool...';
+        poolInfoEl.style.display = 'block';
       }
+
+      // Fetch assigned faculties and project faculty pool in parallel
+      const loadFaculties = (async () => {
+        try {
+          const facs = await financeService.getProjectFaculties(pId);
+          if (container.querySelector('#new-fc-project')?.value !== String(pId)) return;
+          if (facs && facs.length > 0) {
+            fSelect.innerHTML = facs.map(f => `<option value="${f.project_faculty_id}">${f.resource_name}</option>`).join('');
+            fSelect.disabled = false;
+          } else {
+            fSelect.innerHTML = '<option value="">No faculty assigned</option>';
+          }
+        } catch (err) {
+          if (container.querySelector('#new-fc-project')?.value !== String(pId)) return;
+          fSelect.innerHTML = '<option value="">Error loading</option>';
+        }
+      })();
+
+      const loadPool = (async () => {
+        try {
+          const limits = await financeService.getBillingLimits(pId, { by: 'project_id' });
+          facultyAllocation = parseFloat(limits?.faculty_allocation) || 0;
+          consumedFacultyPayroll = parseFloat(limits?.consumed_faculty_payroll) || 0;
+          baseRemainingPool = limits?.remaining_faculty_allocation !== undefined
+            ? parseFloat(limits.remaining_faculty_allocation)
+            : (facultyAllocation - consumedFacultyPayroll);
+        } catch (err) {
+          // Fallback if project_finances record is not initialized yet (404)
+          facultyAllocation = 0;
+          consumedFacultyPayroll = facultyCosts
+            .filter(fc => String(fc.project_id) === String(pId))
+            .reduce((sum, fc) => sum + (parseFloat(fc.amount) || 0), 0);
+          baseRemainingPool = facultyAllocation - consumedFacultyPayroll;
+        }
+        if (container.querySelector('#new-fc-project')?.value !== String(pId)) return;
+        poolLoaded = true;
+        updatePoolState();
+      })();
+
+      await Promise.all([loadFaculties, loadPool]);
     });
 
     // Save faculty cost
@@ -269,6 +395,7 @@ export async function FacultyCosts(route, router) {
         container.querySelector('#new-fc-project').value = '';
         container.querySelector('#new-fc-faculty').innerHTML = '<option value="">Select Project First</option>';
         container.querySelector('#new-fc-faculty').disabled = true;
+        resetPoolState();
         
         loadData();
       } catch (err) {

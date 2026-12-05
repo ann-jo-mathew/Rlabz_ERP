@@ -9,6 +9,7 @@ export async function StudentPayroll(route, router) {
   setTimeout(updateFinanceSidebar, 0);
 
   const fmt = (n) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
+  const fmtPool = (n) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(n);
   const fmtDate = (d) => {
     if (!d) return '-';
     const dt = new Date(d);
@@ -191,7 +192,8 @@ export async function StudentPayroll(route, router) {
     const start = (currentPage - 1) * itemsPerPage;
     const paginated = filtered.slice(start, start + itemsPerPage);
 
-    tbody.innerHTML = paginated.map(pr => {
+    tbody.innerHTML = paginated.map((pr, index) => {
+      const absIndex = start + index;
       const sName = pr.student_name || 'Unknown';
       const projName = pr.project_name || 'Unknown';
       const desg = (pr.designation || '').charAt(0).toUpperCase() + (pr.designation || '').slice(1);
@@ -202,12 +204,12 @@ export async function StudentPayroll(route, router) {
 
       let actionHtml = '';
       if (isPaid) {
-        actionHtml = `<button class="fin-btn outline sm receipt-btn" data-id="${pr.project_student_id}">
+        actionHtml = `<button class="fin-btn outline sm receipt-btn" data-index="${absIndex}" data-id="${pr.project_student_id}">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
           Download Receipt
         </button>`;
       } else {
-        actionHtml = `<button class="fin-btn primary sm process-btn" data-id="${pr.project_student_id}" data-desg="${pr.designation}" data-remaining="${pr.remaining_payable}">Process Payment</button>`;
+        actionHtml = `<button class="fin-btn primary sm process-btn" data-index="${absIndex}" data-id="${pr.project_student_id}" data-project-id="${pr.project_id || ''}" data-desg="${pr.designation}" data-remaining="${pr.remaining_payable}">Process Payment</button>`;
       }
 
       const desgClass = desg === 'Nova' ? 'nova' : desg === 'Orbit' ? 'orbit' : 'spark';
@@ -237,7 +239,7 @@ export async function StudentPayroll(route, router) {
       `;
     }).join('');
 
-    bindTableEvents();
+    bindTableEvents(filtered);
 
     const paginationContainer = container.querySelector('#pagination-container');
     paginationContainer.innerHTML = renderPagination(filtered.length, currentPage, itemsPerPage);
@@ -247,12 +249,17 @@ export async function StudentPayroll(route, router) {
     });
   };
 
-  const bindTableEvents = () => {
+  const bindTableEvents = (filteredList = payrollData) => {
     container.querySelectorAll('.process-btn').forEach(btn => {
       btn.addEventListener('click', async () => {
+        const absIndex = parseInt(btn.dataset.index, 10);
         const psId = btn.dataset.id;
-        const desg = btn.dataset.desg;
-        const remaining = parseFloat(btn.dataset.remaining) || 0;
+        const record = (!isNaN(absIndex) && filteredList[absIndex] && String(filteredList[absIndex].project_student_id) === String(psId))
+          ? filteredList[absIndex]
+          : payrollData.find(p => String(p.project_student_id) === String(psId));
+        const desg = record?.designation ?? btn.dataset.desg;
+        const remaining = parseFloat(record?.remaining_payable ?? btn.dataset.remaining) || 0;
+        const projectId = record?.project_id || btn.dataset.projectId || '';
 
         // Create payment modal
         const modal = document.createElement('div');
@@ -260,9 +267,13 @@ export async function StudentPayroll(route, router) {
         modal.innerHTML = `
           <div class="fin-modal">
             <h3 style="margin:0 0 1rem">Process Student Payment</h3>
+            <div id="pay-pool-info" style="font-size:0.825rem; color:var(--text-muted); margin-bottom:0.85rem; padding:0.65rem 0.75rem; background:var(--bg-light, #f8fafc); border:1px solid var(--border-subtle, #e2e8f0); border-radius:6px; line-height:1.55;">
+              <span class="fin-spinner" style="margin-right:6px"></span> Loading project student allocation pool...
+            </div>
             <div class="fin-form-group">
               <label>Amount (Max Remaining: ${fmt(remaining)})</label>
               <input type="number" class="fin-input" id="pay-amount" value="${remaining}" max="${remaining}" step="0.01">
+              <div id="pay-pool-warning" style="display:none; background:#fffbeb; color:#92400e; border:1px solid #fde68a; border-radius:6px; padding:0.65rem 0.75rem; font-size:0.8rem; line-height:1.45; margin-top:0.5rem;"></div>
             </div>
             <div class="fin-form-group">
               <label>Payment Date</label>
@@ -276,11 +287,103 @@ export async function StudentPayroll(route, router) {
         `;
         document.body.appendChild(modal);
 
+        const payAmountInput = modal.querySelector('#pay-amount');
+        const poolInfoEl = modal.querySelector('#pay-pool-info');
+        const poolWarningEl = modal.querySelector('#pay-pool-warning');
+
+        let poolLoaded = false;
+        let studentAllocation = 0;
+        let consumedStudentPayroll = 0;
+        let baseRemainingPool = 0;
+
+        const updatePoolState = () => {
+          if (!poolLoaded) return;
+
+          const rawVal = parseFloat(payAmountInput.value);
+          const enteredAmount = (!isNaN(rawVal) && rawVal > 0) ? rawVal : 0;
+          const liveRemaining = baseRemainingPool - enteredAmount;
+          const isOver = enteredAmount > 0 && enteredAmount > baseRemainingPool;
+          const remainingColor = liveRemaining < 0 ? '#dc2626' : 'var(--primary)';
+
+          poolInfoEl.innerHTML = `
+            <div style="display:flex; justify-content:space-between; margin-bottom:2px;">
+              <span>Student Allocation Pool:</span>
+              <strong style="color:var(--text-main);">${fmtPool(studentAllocation)}</strong>
+            </div>
+            <div style="display:flex; justify-content:space-between; margin-bottom:2px;">
+              <span>Already Paid (Project Students):</span>
+              <span style="color:#ef4444; font-weight:600;">${fmtPool(consumedStudentPayroll)}</span>
+            </div>
+            <div style="display:flex; justify-content:space-between; border-top:1px solid var(--border-subtle, #e2e8f0); padding-top:4px; margin-top:4px;">
+              <span>Remaining Student Pool:</span>
+              <strong style="color:${remainingColor};">${fmtPool(liveRemaining)}</strong>
+            </div>
+          `;
+
+          if (isOver) {
+            const exceeded = enteredAmount - baseRemainingPool;
+            poolWarningEl.innerHTML = `
+              <div>
+                <strong>⚠ Exceeds Student Pool:</strong> This payout goes over the project's Student distribution pool by <strong>${fmtPool(exceeded)}</strong>.
+                If you intend to pay this amount, consider redistributing the Development Charges split (Student / Faculty / RLabZ).
+              </div>
+              <button type="button" id="redistribute-split-btn" class="fin-btn outline sm" style="margin-top:0.5rem; background:#fff; border-color:#f59e0b; color:#92400e; font-weight:600;">
+                Redistribute Development Split &rarr;
+              </button>
+            `;
+            poolWarningEl.style.display = 'block';
+            payAmountInput.style.borderColor = '#f59e0b';
+
+            poolWarningEl.querySelector('#redistribute-split-btn')?.addEventListener('click', () => {
+              modal.remove();
+              if (router && typeof router.push === 'function') {
+                router.push('/finance/cost-distribution');
+              } else {
+                window.location.href = '/finance/cost-distribution';
+              }
+            });
+          } else {
+            poolWarningEl.style.display = 'none';
+            poolWarningEl.innerHTML = '';
+            payAmountInput.style.borderColor = '';
+          }
+        };
+
+        payAmountInput.addEventListener('input', updatePoolState);
         modal.querySelector('#cancel-pay').addEventListener('click', () => modal.remove());
-        modal.querySelector('#confirm-pay').addEventListener('click', async () => {
+
+        // Fetch project student pool figures
+        (async () => {
+          try {
+            if (!projectId) throw new Error('Missing project ID');
+            const limits = await financeService.getBillingLimits(projectId, { by: 'project_id' });
+            studentAllocation = parseFloat(limits?.student_allocation) || 0;
+            consumedStudentPayroll = parseFloat(limits?.consumed_student_payroll) || 0;
+            baseRemainingPool = limits?.remaining_student_allocation !== undefined
+              ? parseFloat(limits.remaining_student_allocation)
+              : (studentAllocation - consumedStudentPayroll);
+          } catch (err) {
+            // Fallback if project_finances record is not initialized yet (404)
+            studentAllocation = 0;
+            consumedStudentPayroll = payrollData
+              .filter(p => String(p.project_id) === String(projectId))
+              .reduce((sum, p) => sum + (parseFloat(p.amount_paid) || 0), 0);
+            baseRemainingPool = studentAllocation - consumedStudentPayroll;
+          }
+          if (!document.body.contains(modal)) return;
+          poolLoaded = true;
+          updatePoolState();
+        })();
+
+        const confirmBtn = modal.querySelector('#confirm-pay');
+        confirmBtn.addEventListener('click', async () => {
           const amount = parseFloat(modal.querySelector('#pay-amount').value);
           const payDate = modal.querySelector('#pay-date').value;
           if (!amount || amount <= 0) { alert('Enter a valid amount'); return; }
+
+          const ogText = confirmBtn.textContent;
+          confirmBtn.disabled = true;
+          confirmBtn.textContent = 'Processing...';
           try {
             await financeService.processPayroll({
               project_student_id: psId,
@@ -298,6 +401,8 @@ export async function StudentPayroll(route, router) {
             renderTable();
           } catch (e) {
             alert('Payment failed: ' + e.message);
+            confirmBtn.disabled = false;
+            confirmBtn.textContent = ogText;
           }
         });
       });
@@ -305,7 +410,11 @@ export async function StudentPayroll(route, router) {
 
     container.querySelectorAll('.receipt-btn').forEach(btn => {
       btn.addEventListener('click', async () => {
-        const pr = payrollData.find(p => p.project_student_id?.toString() === btn.dataset.id);
+        const absIndex = parseInt(btn.dataset.index, 10);
+        const psId = btn.dataset.id;
+        const pr = (!isNaN(absIndex) && filteredList[absIndex] && String(filteredList[absIndex].project_student_id) === String(psId))
+          ? filteredList[absIndex]
+          : payrollData.find(p => p.project_student_id?.toString() === psId);
         if (!pr) return;
         btn.disabled = true;
         btn.innerHTML = '<span class="fin-spinner"></span>';

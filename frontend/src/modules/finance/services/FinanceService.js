@@ -130,8 +130,9 @@ class FinanceService {
     return this._fetch('/finance/invoices', { method: 'POST', body: JSON.stringify(data) });
   }
 
-  async getBillingLimits(projectId) {
-    return await this._fetch(`/finance/projects/${projectId}/billing-limits`) || {
+  async getBillingLimits(projectId, options = {}) {
+    const query = options?.by ? `?by=${encodeURIComponent(options.by)}` : '';
+    return await this._fetch(`/finance/projects/${projectId}/billing-limits${query}`) || {
       total_development_amount: 0,
       remaining_dev_billable: 0,
       total_project_budget: 0,
@@ -139,6 +140,12 @@ class FinanceService {
       consumed_overhead: 0,
       remaining_overhead: 0,
       marketing_budget: 0,
+      student_allocation: 0,
+      consumed_student_payroll: 0,
+      remaining_student_allocation: 0,
+      faculty_allocation: 0,
+      consumed_faculty_payroll: 0,
+      remaining_faculty_allocation: 0,
       marketing_expenses: [],
       hosting_charges: [],
       maintenance_charges: []

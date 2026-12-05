@@ -281,12 +281,17 @@ class PaymentController extends Controller
     // ─────────────────────────────────────────────────────────────────────────
     // Billing limits — read-only, no validation needed
     // ─────────────────────────────────────────────────────────────────────────
-    public function getProjectBillingLimits($id)
+    public function getProjectBillingLimits(Request $request, $id)
     {
-        $pf = ProjectFinance::with(['project', 'hostingCharges', 'maintenanceSupportCharges', 'marketingExpenses'])
-            ->where('id', $id)
-            ->orWhere('project_id', $id)
-            ->first();
+        $query = ProjectFinance::with(['project', 'hostingCharges', 'maintenanceSupportCharges', 'marketingExpenses']);
+
+        if ($request->query('by') === 'project_id') {
+            $pf = $query->where('project_id', $id)->first();
+        } else {
+            $pf = $query->where('id', $id)
+                ->orWhere('project_id', $id)
+                ->first();
+        }
 
         if (!$pf) {
             return response()->json(['error' => 'Project finance record not found'], 404);
@@ -305,18 +310,26 @@ class PaymentController extends Controller
             ->sum('invoice_items.amount');
 
         $remainingDevBillable = max(0, $totalDevAmount - $alreadyBilledDev);
+        $studentPool = $this->financeService->getStudentAllocationPool((int) $pf->id, (int) $pf->project_id);
+        $facultyPool = $this->financeService->getFacultyAllocationPool((int) $pf->id, (int) $pf->project_id);
 
         return response()->json([
-            'total_development_amount' => $totalDevAmount,
-            'remaining_dev_billable'   => $remainingDevBillable,
-            'total_project_budget'     => $totalProjectBudget,
-            'overhead_budget'          => (float) ($pf->overhead_budget ?? 0),
-            'consumed_overhead'        => $pf->consumed_overhead,
-            'remaining_overhead'       => $pf->remaining_overhead,
-            'marketing_budget'         => (float) ($pf->marketing_budget ?? 0),
-            'marketing_expenses'       => $pf->marketingExpenses,
-            'hosting_charges'          => $pf->hostingCharges,
-            'maintenance_charges'      => $pf->maintenanceSupportCharges
+            'total_development_amount'     => $totalDevAmount,
+            'remaining_dev_billable'       => $remainingDevBillable,
+            'total_project_budget'         => $totalProjectBudget,
+            'overhead_budget'              => (float) ($pf->overhead_budget ?? 0),
+            'consumed_overhead'            => $pf->consumed_overhead,
+            'remaining_overhead'           => $pf->remaining_overhead,
+            'marketing_budget'             => (float) ($pf->marketing_budget ?? 0),
+            'student_allocation'           => $studentPool['student_allocation'],
+            'consumed_student_payroll'     => $studentPool['consumed_student_payroll'],
+            'remaining_student_allocation' => $studentPool['remaining_student_allocation'],
+            'faculty_allocation'           => $facultyPool['faculty_allocation'],
+            'consumed_faculty_payroll'     => $facultyPool['consumed_faculty_payroll'],
+            'remaining_faculty_allocation' => $facultyPool['remaining_faculty_allocation'],
+            'marketing_expenses'           => $pf->marketingExpenses,
+            'hosting_charges'              => $pf->hostingCharges,
+            'maintenance_charges'          => $pf->maintenanceSupportCharges
         ]);
     }
 
