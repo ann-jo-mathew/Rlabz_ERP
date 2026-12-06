@@ -28,7 +28,7 @@ export const modules = [
     title: 'User Management',
     icon: 'IconAdmin',
     allowedRoles: ['admin'],
-    requiredAnyPermissions: ['system.admin', 'admin.manage_users', 'admin.manage_permissions', 'admin.reset_passwords', 'admin.audit_logs'],
+    requiredAnyPermissions: ['system.admin', 'admin.manage_users', 'admin.manage_permissions'],
   },
   {
     name: 'design',
@@ -38,7 +38,7 @@ export const modules = [
     title: 'Design Studio & UI/UX',
     icon: 'IconDesign',
     allowedRoles: ['design_head', 'director', 'developer', 'coordinator', 'faculty'],
-    requiredAnyPermissions: ['view-design', 'design.create', 'design.review', 'design.approve'],
+    requiredAnyPermissions: ['view-design'],
   },
   {
     name: 'director',
@@ -88,7 +88,7 @@ export const modules = [
     title: 'Finance & Payroll',
     icon: 'IconFinance',
     allowedRoles: ['finance', 'director', 'developer', 'coordinator'],
-    requiredAnyPermissions: ['view-finance', 'view-finance-readonly', 'view-student-designations'],
+    requiredAnyPermissions: ['view-finance', 'view-finance-readonly'],
   },
   {
     name: 'student',

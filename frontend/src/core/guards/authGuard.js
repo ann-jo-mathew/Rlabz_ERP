@@ -49,7 +49,7 @@ export function getSafeDefaultRoute(authStore) {
   const userModules = authStore.modules || [];
   const userRole = authStore.role;
 
-  const adminPerms = ['system.admin', 'admin.manage_users', 'admin.manage_permissions', 'admin.reset_passwords', 'admin.audit_logs'];
+  const adminPerms = ['system.admin', 'admin.manage_users', 'admin.manage_permissions'];
   const userHasAdminPerm = userRole === 'admin' || adminPerms.some(p => authStore.permissions?.includes(p));
 
   if (cand && cand !== '/login') {
@@ -142,7 +142,7 @@ export async function authGuard(to, from, next) {
     }
     const allowedModules = rawModules;
 
-    const adminPerms = ['system.admin', 'admin.manage_users', 'admin.manage_permissions', 'admin.reset_passwords', 'admin.audit_logs'];
+    const adminPerms = ['system.admin', 'admin.manage_users', 'admin.manage_permissions'];
     const hasAdminPerm = to.meta?.moduleName === 'admin' && (
       authStore.role === 'admin' ||
       adminPerms.some(p => authStore.permissions?.includes(p))

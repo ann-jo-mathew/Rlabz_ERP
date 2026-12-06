@@ -73,7 +73,7 @@ class ClientRequirementController extends Controller
 
     public function update(Request $request, $id)
     {
-        $this->checkPermission($request, 'project.client_requirements.update');
+        $this->checkPermission($request, 'project.client_requirements.create');
         
         $request->validate([
             'title' => 'string',

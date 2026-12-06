@@ -63,9 +63,9 @@ const WORKSPACE_DEFINITIONS = [
     key: 'admin',
     label: 'Administration',
     excludeForRoles: ['admin'],
-    entryAnyPerms: ['system.admin', 'admin.manage_users', 'admin.manage_permissions', 'admin.reset_passwords', 'admin.audit_logs'],
+    entryAnyPerms: ['system.admin', 'admin.manage_users', 'admin.manage_permissions'],
     items: [
-      { title: 'User & Role Admin', path: '/admin', icon: ICONS.users, anyPerms: ['system.admin', 'admin.manage_users', 'admin.manage_permissions', 'admin.reset_passwords', 'admin.audit_logs'] },
+      { title: 'User & Role Admin', path: '/admin', icon: ICONS.users, anyPerms: ['system.admin', 'admin.manage_users', 'admin.manage_permissions'] },
       { title: 'All Projects (Admin)', path: '/admin/projects', icon: ICONS.projects, anyPerms: ['view-projects', 'project.view_global', 'project.view_assigned'] },
     ],
   },
@@ -89,7 +89,7 @@ const WORKSPACE_DEFINITIONS = [
     key: 'design',
     label: 'Design Studio',
     excludeForRoles: ['design_head', 'admin'],
-    entryAnyPerms: ['view-design', 'design.create', 'design.review', 'design.approve'],
+    entryAnyPerms: ['view-design'],
     items: [
       { title: 'Design Dashboard', path: '/design', icon: ICONS.design },
       { title: 'Design Team & Roles', path: '/design/users', icon: ICONS.users },
@@ -117,7 +117,7 @@ const WORKSPACE_DEFINITIONS = [
       { title: 'Faculty Chat', path: '/faculty/chat', icon: ICONS.chat, perm: 'view-communication' },
       { title: 'Faculty Students', path: '/faculty/students', icon: ICONS.users, perm: 'view-faculty' },
       { title: 'Assign Module & Task', path: '/faculty/sprints', icon: ICONS.sprints, anyPerms: ['project.module.create', 'project.task.create', 'view-faculty'] },
-      { title: 'Verify Task', path: '/faculty/verify-tasks', icon: ICONS.check, anyPerms: ['project.submission.review', 'view-faculty'] },
+      { title: 'Verify Task', path: '/faculty/verify-tasks', icon: ICONS.check, perm: 'view-faculty' },
       { title: 'Faculty Meetings', path: '/faculty/meetings', icon: ICONS.meetings, perm: 'view-communication' },
       { title: 'Faculty Reports', path: '/faculty/reports', icon: ICONS.reports, perm: 'view-faculty' },
     ],
@@ -132,7 +132,7 @@ const WORKSPACE_DEFINITIONS = [
       if (['director', 'developer', 'coordinator'].includes(role)) {
         return perms.includes('view-finance');
       }
-      return perms.includes('view-finance') || perms.includes('view-finance-readonly') || perms.includes('view-student-designations');
+      return perms.includes('view-finance') || perms.includes('view-finance-readonly');
     },
     items: [
       { title: 'Finance Overview', path: '/finance', icon: ICONS.dashboard },

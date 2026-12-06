@@ -20,8 +20,6 @@ class AdminUserController extends Controller
             ['key' => 'system.admin', 'label' => 'Full System Super Admin', 'description' => 'Complete unrestricted administrative control across all ERP operations'],
             ['key' => 'admin.manage_users', 'label' => 'Manage Users & Credentials', 'description' => 'Create, edit, suspend, and manage all user accounts'],
             ['key' => 'admin.manage_permissions', 'label' => 'Manage Per-User Permissions', 'description' => 'Assign, override, or reset fine-grained permissions per user'],
-            ['key' => 'admin.reset_passwords', 'label' => 'Reset User Passwords', 'description' => 'Set temporary passwords and revoke active login tokens'],
-            ['key' => 'admin.audit_logs', 'label' => 'View System Audit Trail', 'description' => 'Inspect comprehensive administrative audit activity'],
         ],
         'Dashboard & Executive' => [
             ['key' => 'view-dashboard', 'label' => 'Executive Dashboard', 'description' => 'Access high-level KPI oversight and executive summary charts'],
@@ -35,7 +33,6 @@ class AdminUserController extends Controller
         'Finance & Payroll' => [
             ['key' => 'view-finance', 'label' => 'Full Finance & Invoicing', 'description' => 'Enterprise billing, invoices, client payments, and disbursements'],
             ['key' => 'view-finance-readonly', 'label' => 'Read-Only Finance', 'description' => 'View project financials and budgets without modification rights'],
-            ['key' => 'view-student-designations', 'label' => 'Student Designation Stipends', 'description' => 'View student stipend tiers and designation rate tracking'],
         ],
         'Student Portal' => [
             ['key' => 'view-student', 'label' => 'Student Portal', 'description' => 'Submit daily work logs, progress reports, and view tasks'],
@@ -51,18 +48,13 @@ class AdminUserController extends Controller
             ['key' => 'project.module.create', 'label' => 'Create Project Modules', 'description' => 'Define vertical sprint modules and deliverable specs'],
             ['key' => 'project.task.create', 'label' => 'Create Project Tasks', 'description' => 'Create sprint tasks and milestones within modules'],
             ['key' => 'project.task.update', 'label' => 'Update Task Progress', 'description' => 'Submit status changes and task progress updates'],
-            ['key' => 'project.submission.review', 'label' => 'Review Task Deliverables', 'description' => 'Evaluate, score, and approve student deliverables'],
             ['key' => 'project.client_requirements.view', 'label' => 'View Client Requirements', 'description' => 'Inspect client specifications and scope items'],
             ['key' => 'project.client_requirements.create', 'label' => 'Add Client Requirements', 'description' => 'Add new functional requirements for a project'],
-            ['key' => 'project.client_requirements.update', 'label' => 'Update Client Requirements', 'description' => 'Modify existing client requirement deliverables'],
             ['key' => 'project.history.view', 'label' => 'Project History & Dossier', 'description' => 'View project history timeline, effort ledger, and export PDF/CSV dossiers'],
             ['key' => 'project.team.view', 'label' => 'View Project Team Roster', 'description' => 'Inspect assigned project team members, designations, and team leads'],
         ],
         'Design Studio' => [
             ['key' => 'view-design', 'label' => 'Design Studio Portal', 'description' => 'Access UI/UX design assets, tickets, and Figma sync'],
-            ['key' => 'design.create', 'label' => 'Create Design Tickets', 'description' => 'Raise design tickets and upload asset revisions'],
-            ['key' => 'design.review', 'label' => 'Review Design Work', 'description' => 'Inspect and comment on creative design submissions'],
-            ['key' => 'design.approve', 'label' => 'Approve Design Deliverables', 'description' => 'Formally approve brand kits and visual designs'],
         ],
         'GitHub & Code Tracking' => [
             ['key' => 'view-github', 'label' => 'GitHub Repositories', 'description' => 'Track repository branches, commits, and pull requests'],
@@ -103,12 +95,12 @@ class AdminUserController extends Controller
      */
     public const ROLE_DEFAULTS = [
         'admin' => [
-            'system.admin', 'admin.manage_users', 'admin.manage_permissions', 'admin.reset_passwords', 'admin.audit_logs',
+            'system.admin', 'admin.manage_users', 'admin.manage_permissions',
             'view-dashboard', 'view-coordinator', 'view-finance', 'view-finance-readonly',
-            'view-student-designations', 'view-projects', 'project.view_global', 'project.view_assigned', 'project.create',
+            'view-projects', 'project.view_global', 'project.view_assigned', 'project.create',
             'project.close', 'project.assign_faculty', 'project.assign_students',
-            'project.task.update', 'project.submission.review', 'project.client_requirements.view', 'project.client_requirements.create',
-            'project.client_requirements.update', 'project.history.view', 'project.team.view', 'view-design', 'design.create', 'design.review', 'design.approve', 'view-github',
+            'project.task.update', 'project.client_requirements.view', 'project.client_requirements.create',
+            'project.history.view', 'project.team.view', 'view-design', 'view-github',
             'view-communication', 'view-certificates', 'view-certificates-read', 'view-audit-notifications'
         ],
         'director' => [
@@ -120,25 +112,25 @@ class AdminUserController extends Controller
             'view-dashboard', 'view-finance-readonly', 'view-projects', 'view-github', 'view-audit-notifications',
             'project.assign_faculty', 'project.view_global', 'project.client_requirements.view',
             'project.create', 'project.close', 'project.assign_students', 'project.client_requirements.create',
-            'project.client_requirements.update', 'project.module.create', 'project.task.create', 'project.task.update',
+            'project.module.create', 'project.task.create', 'project.task.update',
             'project.history.view', 'project.team.view'
         ],
         'coordinator' => [
             'view-coordinator', 'view-finance-readonly', 'view-projects', 'view-communication',
             'view-github', 'view-certificates', 'project.create', 'project.assign_students', 'project.view_global',
-            'project.client_requirements.create', 'project.client_requirements.view', 'project.client_requirements.update',
+            'project.client_requirements.create', 'project.client_requirements.view',
             'project.close', 'project.history.view', 'project.team.view'
         ],
         'finance' => [
-            'view-finance', 'view-student-designations', 'view-projects'
+            'view-finance', 'view-projects'
         ],
         'design_head' => [
-            'view-design', 'view-projects', 'view-dashboard', 'view-communication', 'design.create', 'design.review', 'design.approve'
+            'view-design', 'view-projects', 'view-dashboard', 'view-communication'
         ],
         'faculty' => [
             'view-faculty', 'view-projects', 'view-communication', 'view-github', 'project.view_assigned',
-            'project.module.create', 'project.task.create', 'project.task.update', 'project.submission.review',
-            'project.client_requirements.view', 'project.client_requirements.create', 'project.client_requirements.update',
+            'project.module.create', 'project.task.create', 'project.task.update',
+            'project.client_requirements.view', 'project.client_requirements.create',
             'project.history.view', 'project.team.view'
         ],
         'student' => [
