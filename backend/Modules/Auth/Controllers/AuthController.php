@@ -155,6 +155,11 @@ class AuthController extends Controller
         if (!is_array($userPermissions)) {
             $userPermissions = [];
         }
+        $userPermissions = array_values(array_filter($userPermissions, function ($perm) use ($role) {
+            if ($perm === 'view-student') return $role === 'student';
+            if ($perm === 'view-faculty') return $role === 'faculty';
+            return true;
+        }));
 
         $derivedModules = ['profile']; // Everyone gets profile/security
 
@@ -170,8 +175,13 @@ class AuthController extends Controller
             'view-projects' => ['project'],
             'project.view_global' => ['project'],
             'project.view_assigned' => ['project'],
+            'project.history.view' => ['project'],
+            'project.team.view' => ['project'],
+            'project.task.update' => ['project'],
             'view-design' => ['design'],
             'design.create' => ['design'],
+            'design.review' => ['design'],
+            'design.approve' => ['design'],
             'view-github' => ['github'],
             'view-communication' => ['communication'],
             'view-certificates' => ['certificates'],
@@ -179,6 +189,9 @@ class AuthController extends Controller
             'view-audit-notifications' => ['audit-notifications'],
             'system.admin' => ['admin', 'project'],
             'admin.manage_users' => ['admin'],
+            'admin.manage_permissions' => ['admin'],
+            'admin.reset_passwords' => ['admin'],
+            'admin.audit_logs' => ['admin'],
         ];
 
         foreach ($userPermissions as $p) {
@@ -263,9 +276,10 @@ class AuthController extends Controller
             }
         }
 
-        // Check active Design Team membership (for conditional design access)
+        // Check active Design Team membership or explicit Design permissions
         $hasDesignAccess = false;
-        if ($role === 'design_head') {
+        $permList = is_array($userPermissions) ? $userPermissions : [];
+        if ($role === 'design_head' || count(array_intersect(['view-design', 'design.create', 'design.review', 'design.approve'], $permList)) > 0) {
             $hasDesignAccess = true;
         } elseif (Schema::hasTable('design_user_profiles')) {
             $hasDesignAccess = DB::table('design_user_profiles')
@@ -390,7 +404,12 @@ class AuthController extends Controller
 
         $userArray = (array) $user;
         unset($userArray['password']);
-        $userArray['permissions'] = is_string($user->permissions) ? json_decode($user->permissions, true) : ($user->permissions ?? []);
+        $rawPerms = is_string($user->permissions) ? json_decode($user->permissions, true) : ($user->permissions ?? []);
+        $userArray['permissions'] = array_values(array_filter(is_array($rawPerms) ? $rawPerms : [], function ($perm) use ($user) {
+            if ($perm === 'view-student') return $user->role === 'student';
+            if ($perm === 'view-faculty') return $user->role === 'faculty';
+            return true;
+        }));
 
         // Retrieve teams / projects (finance head oversees finances across all projects, so no team assignment)
         $projects = [];
@@ -445,8 +464,13 @@ class AuthController extends Controller
             'view-projects' => ['project'],
             'project.view_global' => ['project'],
             'project.view_assigned' => ['project'],
+            'project.history.view' => ['project'],
+            'project.team.view' => ['project'],
+            'project.task.update' => ['project'],
             'view-design' => ['design'],
             'design.create' => ['design'],
+            'design.review' => ['design'],
+            'design.approve' => ['design'],
             'view-github' => ['github'],
             'view-communication' => ['communication'],
             'view-certificates' => ['certificates'],
@@ -454,6 +478,9 @@ class AuthController extends Controller
             'view-audit-notifications' => ['audit-notifications'],
             'system.admin' => ['admin', 'project'],
             'admin.manage_users' => ['admin'],
+            'admin.manage_permissions' => ['admin'],
+            'admin.reset_passwords' => ['admin'],
+            'admin.audit_logs' => ['admin'],
         ];
 
         $derivedModules = ['profile'];
@@ -520,6 +547,18 @@ class AuthController extends Controller
         }
         $userArray['defaultRoute'] = $defaultRoute;
 
+        $hasDesignAccess = false;
+        $profilePerms = is_array($userArray['permissions']) ? $userArray['permissions'] : [];
+        if ($user->role === 'design_head' || count(array_intersect(['view-design', 'design.create', 'design.review', 'design.approve'], $profilePerms)) > 0) {
+            $hasDesignAccess = true;
+        } elseif (\Illuminate\Support\Facades\Schema::hasTable('design_user_profiles')) {
+            $hasDesignAccess = DB::table('design_user_profiles')
+                ->where('user_id', $user->id)
+                ->where('is_active', 1)
+                ->exists();
+        }
+        $userArray['has_design_access'] = $hasDesignAccess;
+
         return response()->json([
             'status' => 'success',
             'user' => $userArray,
@@ -579,7 +618,12 @@ class AuthController extends Controller
         $user = DB::table('users')->where('id', $userId)->first();
         $userArray = (array) $user;
         unset($userArray['password']);
-        $userArray['permissions'] = is_string($user->permissions) ? json_decode($user->permissions, true) : ($user->permissions ?? []);
+        $rawPerms = is_string($user->permissions) ? json_decode($user->permissions, true) : ($user->permissions ?? []);
+        $userArray['permissions'] = array_values(array_filter(is_array($rawPerms) ? $rawPerms : [], function ($perm) use ($user) {
+            if ($perm === 'view-student') return $user->role === 'student';
+            if ($perm === 'view-faculty') return $user->role === 'faculty';
+            return true;
+        }));
 
         return response()->json([
             'status' => 'success',

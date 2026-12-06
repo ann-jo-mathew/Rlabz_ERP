@@ -164,7 +164,18 @@ class VanillaRouter {
     const currentNavId = this.navId;
 
     const layoutName = route.layout ? route.layout.name : 'none';
-    const isSameLayout = this.currentLayoutName === layoutName && this.container.querySelector('.dashboard-layout');
+    const authStore = useAuthStore();
+    const activeRole = authStore?.role || '';
+    const hasMountedShell = Boolean(
+      this.currentLayoutName &&
+      this.currentLayoutName !== 'none' &&
+      this.currentLayoutRole === activeRole &&
+      this.container.querySelector('.dashboard-layout') &&
+      this.container.querySelector('#layout-outlet')
+    );
+    // Keep the logged-in user's current portal shell mounted whenever navigating
+    // between layout routes so clicking Admin-granted modules stays in the same page.
+    const isSameLayout = route.layout ? hasMountedShell : false;
 
     let outlet = null;
 
@@ -239,8 +250,7 @@ class VanillaRouter {
       }
       // Update sidebar and active state to reflect the new route
       const currentPath = window.location.pathname;
-      const authStore = useAuthStore();
-      const isStudentPortal = authStore?.role === 'student' || currentPath.startsWith('/student');
+      const isStudentPortal = authStore?.role === 'student';
       const layoutEl = this.container.querySelector('.dashboard-layout');
       if (layoutEl) {
         layoutEl.classList.toggle('student-layout', isStudentPortal);
@@ -259,10 +269,9 @@ class VanillaRouter {
       // Update topbar title
       const topbarTitle = this.container.querySelector('.topbar-title');
       if (topbarTitle) {
-        const authStore = useAuthStore();
-        if (authStore?.role === 'developer' || currentPath.startsWith('/developer') || (route.name && route.name.includes('developer'))) {
+        if (authStore?.role === 'developer') {
           topbarTitle.textContent = 'DEVELOPER DASHBOARD';
-        } else if (authStore?.role === 'director' || currentPath.startsWith('/director') || (route.name && route.name.includes('director'))) {
+        } else if (authStore?.role === 'director') {
           topbarTitle.textContent = 'DIRECTOR DASHBOARD';
         } else {
           let titleText = route.title || (route.name === 'faculty-sprints' ? 'PROJECT MODULES & TASKS' : (route.name ? route.name.toUpperCase().replace(/-/g, ' ') : 'RLABZ ERP'));
@@ -276,19 +285,19 @@ class VanillaRouter {
         if (this.navId !== currentNavId) return;
         this.container.appendChild(layoutElement);
         this.currentLayoutName = layoutName;
+        this.currentLayoutRole = activeRole;
       } else if (contentElement) {
         this.container.appendChild(contentElement);
         this.currentLayoutName = 'none';
+        this.currentLayoutRole = null;
       }
 
       // Ensure topbar title is updated for new layout mounting
       const topbarTitle = this.container.querySelector('.topbar-title');
       if (topbarTitle) {
-        const authStore = useAuthStore();
-        const currentPath = window.location.pathname;
-        if (authStore?.role === 'developer' || currentPath.startsWith('/developer') || (route.name && route.name.includes('developer'))) {
+        if (authStore?.role === 'developer') {
           topbarTitle.textContent = 'DEVELOPER DASHBOARD';
-        } else if (authStore?.role === 'director' || currentPath.startsWith('/director') || (route.name && route.name.includes('director'))) {
+        } else if (authStore?.role === 'director') {
           topbarTitle.textContent = 'DIRECTOR DASHBOARD';
         } else {
           let titleText = route.title || (route.name === 'faculty-sprints' ? 'PROJECT MODULES & TASKS' : (route.name ? route.name.toUpperCase().replace(/-/g, ' ') : 'RLABZ ERP'));

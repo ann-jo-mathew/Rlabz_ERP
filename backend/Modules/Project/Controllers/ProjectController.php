@@ -35,6 +35,204 @@ class ProjectController extends Controller
         return $user['sub'] ?? ($user['id'] ?? null);
     }
 
+    private function canAccessProject(array $user, int $projectId): bool
+    {
+        $role = $user['role'] ?? '';
+        $permissions = $user['permissions'] ?? [];
+
+        if (in_array($role, ['director', 'coordinator', 'developer', 'admin'], true) || in_array('project.view_global', $permissions, true)) {
+            return true;
+        }
+
+        if (!in_array('project.view_assigned', $permissions, true) && !in_array($role, ['faculty', 'student'], true)) {
+            return false;
+        }
+
+        $userId = $user['sub'] ?? ($user['id'] ?? null);
+        if (!$userId) {
+            return false;
+        }
+
+        if ($role === 'faculty') {
+            return DB::table('project_faculty')
+                ->where('project_id', $projectId)
+                ->where('faculty_id', $userId)
+                ->exists();
+        }
+
+        if ($role === 'student') {
+            $inProject = DB::table('project_student')
+                ->where('project_id', $projectId)
+                ->where('student_id', $userId)
+                ->exists();
+
+            if ($inProject) {
+                return true;
+            }
+
+            return DB::table('module_student')
+                ->join('modules', 'modules.id', '=', 'module_student.module_id')
+                ->where('modules.project_id', $projectId)
+                ->where('module_student.student_id', $userId)
+                ->exists();
+        }
+
+        return false;
+    }
+
+    private function enrichProjectsPayload($projects, array $user): void
+    {
+        $collection = $projects instanceof \Illuminate\Support\Collection ? $projects : collect($projects);
+        if ($collection->isEmpty()) {
+            return;
+        }
+
+        $projectIds = $collection->pluck('id')->all();
+        $userId = $user['sub'] ?? ($user['id'] ?? null);
+        $role = $user['role'] ?? '';
+
+        $studentDesignation = null;
+        if ($role === 'student' && $userId && Schema::hasTable('student_profiles')) {
+            $studentDesignation = DB::table('student_profiles')
+                ->where('student_id', $userId)
+                ->value('designation');
+        }
+
+        // Batch main GitHub repositories
+        $mainReposByProject = collect();
+        if (Schema::hasTable('github_repositories')) {
+            $repoQuery = DB::table('github_repositories')
+                ->leftJoin('users as verifier', 'verifier.id', '=', 'github_repositories.verified_by')
+                ->whereIn('github_repositories.project_id', $projectIds);
+
+            if (Schema::hasColumn('github_repositories', 'link_type')) {
+                $repoQuery->where(function ($q) {
+                    $q->where('github_repositories.link_type', 'main')
+                      ->orWhereNull('github_repositories.link_type');
+                });
+            }
+
+            $mainReposByProject = $repoQuery
+                ->select('github_repositories.*', 'verifier.name as verified_by_name')
+                ->get()
+                ->keyBy('project_id');
+        }
+
+        // Batch task-linked GitHub branch info
+        $taskRepoIds = $collection->flatMap(function ($p) {
+            return collect($p->modules ?? [])->flatMap(function ($m) {
+                return collect($m->tasks ?? [])->pluck('github_repository_id');
+            });
+        })->filter()->unique()->values()->all();
+
+        $taskReposById = collect();
+        if (!empty($taskRepoIds) && Schema::hasTable('github_repositories')) {
+            $taskReposById = DB::table('github_repositories')
+                ->whereIn('id', $taskRepoIds)
+                ->select('id', 'branch_name', 'branch_url', 'repository_url')
+                ->get()
+                ->keyBy('id');
+        }
+
+        // Batch student work logs (for dossier effort metrics & summary)
+        $workLogsByProject = [];
+        if (Schema::hasTable('student_work_logs')) {
+            $wlQuery = DB::table('student_work_logs')
+                ->leftJoin('tasks', 'tasks.id', '=', 'student_work_logs.task_id')
+                ->leftJoin('modules', 'modules.id', '=', 'tasks.module_id')
+                ->leftJoin('project_student', 'project_student.id', '=', 'student_work_logs.project_student_id')
+                ->select(
+                    'student_work_logs.id',
+                    'student_work_logs.work_date',
+                    'student_work_logs.hours_worked',
+                    'student_work_logs.description',
+                    'student_work_logs.approval_status',
+                    'student_work_logs.task_id',
+                    'tasks.title as task_title',
+                    'tasks.assigned_to as task_assigned_to',
+                    'project_student.student_id as ps_student_id',
+                    DB::raw('COALESCE(modules.project_id, project_student.project_id) as resolved_project_id')
+                )
+                ->where(function ($q) use ($projectIds) {
+                    $q->whereIn('modules.project_id', $projectIds)
+                      ->orWhereIn('project_student.project_id', $projectIds);
+                });
+
+            if ($role === 'student' && $userId) {
+                $wlQuery->where(function ($q) use ($userId) {
+                    $q->where('project_student.student_id', $userId)
+                      ->orWhere('tasks.assigned_to', $userId);
+                });
+            }
+
+            foreach ($wlQuery->orderBy('student_work_logs.work_date', 'desc')->get() as $wl) {
+                $pid = (int) $wl->resolved_project_id;
+                if (!$pid) {
+                    continue;
+                }
+                if (!isset($workLogsByProject[$pid])) {
+                    $workLogsByProject[$pid] = [
+                        'total_hours' => 0.0,
+                        'approved_hours' => 0.0,
+                        'entries' => [],
+                    ];
+                }
+                $hrs = (float) ($wl->hours_worked ?? 0);
+                $workLogsByProject[$pid]['total_hours'] += $hrs;
+                if (strtolower((string) ($wl->approval_status ?? '')) === 'approved') {
+                    $workLogsByProject[$pid]['approved_hours'] += $hrs;
+                }
+                $workLogsByProject[$pid]['entries'][] = [
+                    'id' => $wl->id,
+                    'work_date' => $wl->work_date,
+                    'hours_worked' => round($hrs, 2),
+                    'description' => $wl->description,
+                    'approval_status' => $wl->approval_status ?: 'pending',
+                    'task_id' => $wl->task_id,
+                    'task_title' => $wl->task_title,
+                ];
+            }
+        }
+
+        foreach ($collection as $project) {
+            $repo = $mainReposByProject->get($project->id);
+            if ($repo) {
+                if (empty($repo->verified_by_name) && $project->faculty && $project->faculty->isNotEmpty()) {
+                    $repo->verified_by_name = $project->faculty->first()->name;
+                }
+                $project->setAttribute('github_repository', $repo);
+            } elseif (!$project->getAttribute('github_repository')) {
+                $project->setAttribute('github_repository', null);
+            }
+
+            foreach ($project->modules ?? [] as $mod) {
+                foreach ($mod->tasks ?? [] as $task) {
+                    if (!empty($task->github_repository_id) && $taskReposById->has($task->github_repository_id)) {
+                        $tRepo = $taskReposById->get($task->github_repository_id);
+                        $task->setAttribute('branch_name', $tRepo->branch_name ?? null);
+                        $task->setAttribute('branch_url', $tRepo->branch_url ?? $tRepo->repository_url ?? null);
+                    }
+                }
+            }
+
+            $wlSummary = $workLogsByProject[$project->id] ?? [
+                'total_hours' => 0.0,
+                'approved_hours' => 0.0,
+                'entries' => [],
+            ];
+            $wlSummary['total_hours'] = round($wlSummary['total_hours'], 2);
+            $wlSummary['approved_hours'] = round($wlSummary['approved_hours'], 2);
+            $project->setAttribute('work_logs_summary', $wlSummary);
+
+            if ($studentDesignation) {
+                $project->setAttribute('student_designation', $studentDesignation);
+            }
+
+            $project->client_email = $project->contact_email ?? $project->client_email ?? null;
+            $project->client_phone = $project->contact_phone ?? $project->client_phone ?? null;
+        }
+    }
+
     public function index(Request $request)
     {
         $user = $request->input('auth_user');
@@ -43,27 +241,40 @@ class ProjectController extends Controller
         
         $query = Project::query();
 
-        if ($role === 'director' || $role === 'coordinator' || $role === 'developer' || in_array('project.view_global', $permissions)) {
+        if ($role === 'director' || $role === 'coordinator' || $role === 'developer' || $role === 'admin' || in_array('project.view_global', $permissions, true)) {
             // Can see all projects
-        } elseif ($role === 'faculty' || $role === 'student' || in_array('project.view_assigned', $permissions)) {
+        } elseif ($role === 'faculty' || $role === 'student' || in_array('project.view_assigned', $permissions, true)) {
             $userId = $this->getUserId($request);
             if ($role === 'faculty') {
                 $query->whereHas('faculty', function($sub) use ($userId) {
                     $sub->where('users.id', $userId);
                 });
             } elseif ($role === 'student') {
-                $query->whereHas('students', function($q) use ($userId) {
-                    $q->where('users.id', $userId);
+                $query->where(function ($sub) use ($userId) {
+                    $sub->whereHas('students', function ($q) use ($userId) {
+                        $q->where('users.id', $userId);
+                    })->orWhereHas('modules.students', function ($q) use ($userId) {
+                        $q->where('users.id', $userId);
+                    });
                 });
+            } else {
+                return response()->json(['status' => 'success', 'data' => []]);
             }
         } else {
             return response()->json(['status' => 'success', 'data' => []]);
         }
 
-        $perPage = (int) $request->input('per_page', 20);
-        $projects = $query->with(['faculty', 'students', 'modules'])
+        $perPage = (int) $request->input('per_page', 50);
+        $projects = $query->with([
+                'faculty',
+                'students.studentProfile',
+                'modules.tasks.assignee',
+                'modules.students.studentProfile',
+            ])
             ->orderBy('created_at', 'desc')
             ->paginate($perPage);
+
+        $this->enrichProjectsPayload($projects->items(), $user ?? []);
 
         return response()->json([
             'status' => 'success',
@@ -79,38 +290,18 @@ class ProjectController extends Controller
 
     public function show(Request $request, $id)
     {
-        $user = $request->input('auth_user');
-        $permissions = $user['permissions'] ?? [];
+        $user = $request->input('auth_user') ?? [];
         
         $project = Project::with(['faculty', 'students.studentProfile', 'modules.tasks.assignee', 'modules.tasks.creator', 'modules.students.studentProfile'])->find($id);
         if (!$project) {
             return response()->json(['error' => 'Project not found'], 404);
         }
 
-        $role = $user['role'] ?? '';
-        if ($role !== 'director' && $role !== 'coordinator' && $role !== 'developer' && !in_array('project.view_global', $permissions)) {
-            if (!in_array('project.view_assigned', $permissions) && $role !== 'faculty' && $role !== 'student') {
-                return response()->json(['error' => 'Forbidden'], 403);
-            }
-            
-            $userId = $this->getUserId($request);
-            $hasAccess = false;
-            
-            if ($role === 'faculty') {
-                $hasAccess = DB::table('project_faculty')->where('project_id', $id)->where('faculty_id', $userId)->exists();
-            } elseif ($role === 'student') {
-                $hasAccess = DB::table('project_student')->where('project_id', $id)->where('student_id', $userId)->exists();
-            }
-            
-            if (!$hasAccess) {
-                return response()->json(['error' => 'Forbidden: Not assigned to this project'], 403);
-            }
+        if (!$this->canAccessProject($user, (int) $id)) {
+            return response()->json(['error' => 'Forbidden: Not assigned to this project'], 403);
         }
 
-        $githubRepo = DB::table('github_repositories')->where('project_id', $id)->first();
-        $project->github_repository = $githubRepo;
-        $project->client_email = $project->contact_email ?? $project->client_email ?? null;
-        $project->client_phone = $project->contact_phone ?? $project->client_phone ?? null;
+        $this->enrichProjectsPayload([$project], $user);
 
         return response()->json(['status' => 'success', 'data' => $project]);
     }
@@ -173,10 +364,218 @@ class ProjectController extends Controller
 
     public function getGithubRepo(Request $request, $id)
     {
-        $repo = DB::table('github_repositories')->where('project_id', $id)->first();
+        $user = $request->input('auth_user') ?? [];
+        if (!$this->canAccessProject($user, (int) $id)) {
+            return response()->json(['error' => 'Forbidden: Not assigned to this project'], 403);
+        }
+
+        $repoQuery = DB::table('github_repositories')
+            ->leftJoin('users as verifier', 'verifier.id', '=', 'github_repositories.verified_by')
+            ->where('github_repositories.project_id', $id);
+
+        if (Schema::hasColumn('github_repositories', 'link_type')) {
+            $repoQuery->where(function ($q) {
+                $q->where('github_repositories.link_type', 'main')
+                  ->orWhereNull('github_repositories.link_type');
+            });
+        }
+
+        $repo = $repoQuery->select('github_repositories.*', 'verifier.name as verified_by_name')->first();
+        if ($repo && empty($repo->verified_by_name)) {
+            $repo->verified_by_name = DB::table('project_faculty')
+                ->join('users', 'users.id', '=', 'project_faculty.faculty_id')
+                ->where('project_faculty.project_id', $id)
+                ->value('users.name');
+        }
+
         return response()->json([
             'status' => 'success',
             'data' => $repo
+        ]);
+    }
+
+    public function getRequirementChanges(Request $request, $id)
+    {
+        $user = $request->input('auth_user') ?? [];
+        if (!$this->canAccessProject($user, (int) $id)) {
+            return response()->json(['error' => 'Forbidden: Not assigned to this project'], 403);
+        }
+
+        $changes = [];
+        if (Schema::hasTable('requirement_changes')) {
+            $userFk = Schema::hasColumn('requirement_changes', 'changed_by') ? 'changed_by' : 'requested_by';
+            $titleExpr = Schema::hasColumn('client_requirements', 'title')
+                ? 'client_requirements.title as requirement_title'
+                : (Schema::hasColumn('client_requirements', 'description') ? 'client_requirements.description as requirement_title' : DB::raw("'' as requirement_title"));
+
+            $query = DB::table('requirement_changes')
+                ->leftJoin('client_requirements', 'client_requirements.id', '=', 'requirement_changes.client_requirement_id')
+                ->leftJoin('users as requesters', 'requesters.id', '=', "requirement_changes.{$userFk}")
+                ->where(function ($q) use ($id) {
+                    if (Schema::hasColumn('requirement_changes', 'project_id')) {
+                        $q->where('requirement_changes.project_id', $id)
+                          ->orWhere('client_requirements.project_id', $id);
+                    } else {
+                        $q->where('client_requirements.project_id', $id);
+                    }
+                });
+
+            $changes = $query->select(
+                'requirement_changes.*',
+                DB::raw($titleExpr),
+                'requesters.name as requested_by_name'
+            )
+            ->orderBy('requirement_changes.id', 'desc')
+            ->get();
+        }
+
+        return response()->json([
+            'status' => 'success',
+            'data' => $changes,
+            'count' => count($changes)
+        ]);
+    }
+
+    public function getWorkLogs(Request $request, $id)
+    {
+        $user = $request->input('auth_user') ?? [];
+        if (!$this->canAccessProject($user, (int) $id)) {
+            return response()->json(['error' => 'Forbidden: Not assigned to this project'], 403);
+        }
+
+        $project = DB::table('projects')->where('id', $id)->first();
+        if (!$project) {
+            return response()->json(['error' => 'Project not found'], 404);
+        }
+
+        if (!Schema::hasTable('student_work_logs')) {
+            return response()->json([
+                'status' => 'success',
+                'work_logs' => [],
+                'behind_schedule_modules' => [],
+                'total_hours' => 0,
+                'total_logs' => 0,
+                'hierarchical' => [],
+            ]);
+        }
+
+        $workLogs = DB::table('student_work_logs')
+            ->leftJoin('tasks', 'tasks.id', '=', 'student_work_logs.task_id')
+            ->leftJoin('modules', 'modules.id', '=', 'tasks.module_id')
+            ->leftJoin('project_student', 'project_student.id', '=', 'student_work_logs.project_student_id')
+            ->leftJoin('users as student', 'student.id', '=', DB::raw('COALESCE(tasks.assigned_to, project_student.student_id)'))
+            ->leftJoin('users as approver', 'approver.id', '=', 'student_work_logs.approved_by')
+            ->where(function ($q) use ($id) {
+                $q->where('modules.project_id', $id)
+                  ->orWhere('project_student.project_id', $id);
+            })
+            ->select(
+                'student_work_logs.id',
+                'student_work_logs.project_student_id',
+                'student_work_logs.task_id',
+                'student_work_logs.work_date',
+                'student_work_logs.hours_worked',
+                'student_work_logs.description',
+                'student_work_logs.approval_status',
+                'student.id as student_id',
+                'student.name as student_name',
+                'tasks.title as task_title',
+                'tasks.weight as task_weight',
+                'tasks.status as task_status',
+                'modules.id as module_id',
+                'modules.module_name',
+                'approver.name as approved_by_name'
+            )
+            ->orderBy('student_work_logs.work_date', 'desc')
+            ->orderBy('student_work_logs.id', 'desc')
+            ->get();
+
+        $totalHours = round((float) $workLogs->sum('hours_worked'), 2);
+
+        $projectModules = DB::table('modules')->where('project_id', $id)->get();
+        $moduleIds = $projectModules->pluck('id');
+        $allProjectTasks = $moduleIds->isNotEmpty()
+            ? DB::table('tasks')->whereIn('module_id', $moduleIds)->get()
+            : collect();
+        $hoursByModule = $moduleIds->isNotEmpty()
+            ? DB::table('student_work_logs')
+                ->join('tasks', 'tasks.id', '=', 'student_work_logs.task_id')
+                ->whereIn('tasks.module_id', $moduleIds)
+                ->groupBy('tasks.module_id')
+                ->select('tasks.module_id', DB::raw('SUM(student_work_logs.hours_worked) as total_logged_hours'))
+                ->pluck('total_logged_hours', 'tasks.module_id')
+            : collect();
+
+        $behindScheduleModules = [];
+        foreach ($projectModules as $mod) {
+            $mTasks = $allProjectTasks->where('module_id', $mod->id);
+            $totalWeight = $mTasks->sum(fn($t) => (float) ($t->weight ?? 1));
+            $completedWeight = $mTasks->where('status', 'completed')->sum(fn($t) => (float) ($t->weight ?? 1));
+            $logged = (float) ($hoursByModule->get($mod->id, 0));
+            $pendingCount = $mTasks->where('status', '!=', 'completed')->count();
+            if ($totalWeight > 0 && $pendingCount > 0 && ($logged - $completedWeight) >= 2) {
+                $behindScheduleModules[] = [
+                    'module_id' => $mod->id,
+                    'module_name' => $mod->module_name,
+                    'total_hours' => round($logged, 1),
+                    'completed_weight' => round($completedWeight, 1),
+                    'total_weight' => round($totalWeight, 1),
+                ];
+            }
+        }
+
+        // Hierarchical Month -> Week -> Module -> Task structure for PDF export
+        $hierarchical = [];
+        if ($request->query('format') === 'json') {
+            $groupedByMonth = $workLogs->groupBy(function ($l) {
+                return $l->work_date ? date('F Y', strtotime($l->work_date)) : 'Unknown Month';
+            });
+            foreach ($groupedByMonth as $monthLabel => $mLogs) {
+                $weeks = [];
+                $groupedByWeek = $mLogs->groupBy(function ($l) {
+                    if (!$l->work_date) return 'General';
+                    $ts = strtotime($l->work_date);
+                    return 'Week of ' . date('d M', strtotime('monday this week', $ts));
+                });
+                foreach ($groupedByWeek as $weekLabel => $wLogs) {
+                    $modulesArr = [];
+                    foreach ($wLogs->groupBy(fn($l) => $l->module_name ?: 'General Module') as $modName => $modLogs) {
+                        $tasksArr = [];
+                        foreach ($modLogs->groupBy(fn($l) => $l->task_title ?: 'General Task') as $taskTitle => $tLogs) {
+                            $tasksArr[] = [
+                                'task_title' => $taskTitle,
+                                'total_hours' => round((float) $tLogs->sum('hours_worked'), 1),
+                                'logs' => $tLogs->values()->all(),
+                            ];
+                        }
+                        $modulesArr[] = [
+                            'module_name' => $modName,
+                            'total_hours' => round((float) $modLogs->sum('hours_worked'), 1),
+                            'tasks' => $tasksArr,
+                        ];
+                    }
+                    $weeks[] = [
+                        'week' => $weekLabel,
+                        'total_hours' => round((float) $wLogs->sum('hours_worked'), 1),
+                        'modules' => $modulesArr,
+                    ];
+                }
+                $hierarchical[] = [
+                    'month' => $monthLabel,
+                    'total_hours' => round((float) $mLogs->sum('hours_worked'), 1),
+                    'weeks' => $weeks,
+                ];
+            }
+        }
+
+        return response()->json([
+            'status' => 'success',
+            'project' => $project,
+            'work_logs' => $workLogs,
+            'behind_schedule_modules' => $behindScheduleModules,
+            'total_hours' => $totalHours,
+            'total_logs' => $workLogs->count(),
+            'hierarchical' => $hierarchical,
         ]);
     }
 
@@ -184,10 +583,9 @@ class ProjectController extends Controller
     {
         $user = $request->input('auth_user');
         $role = $user['role'] ?? '';
-        $permissions = $user['permissions'] ?? [];
 
-        // Allow faculty, coordinator, and director
-        if (!in_array($role, ['faculty', 'coordinator', 'director', 'developer']) && !in_array('view-github', $permissions)) {
+        // Allow faculty, coordinator, director, developer, and admin — never students
+        if (!in_array($role, ['faculty', 'coordinator', 'director', 'developer', 'admin'], true)) {
             return response()->json(['error' => 'Forbidden: Only faculty or coordinators can verify repository.'], 403);
         }
 

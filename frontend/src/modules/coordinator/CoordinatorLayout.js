@@ -1,8 +1,17 @@
 import { DashboardLayout } from '@/core/layouts/DashboardLayout.js';
+import { useAuthStore } from '@/core/stores/auth.js';
+import { getExtraWorkspaceSections, renderExtraSectionsHTML } from '@/core/config/sidebarCatalog.js';
 import './coordinator.css';
 
 export async function CoordinatorLayout(contentChild, route, router) {
   const layoutElement = await DashboardLayout(contentChild, route, router);
+  const authStore = useAuthStore();
+
+  // Only apply Coordinator shell styling and sidebar items when the active user is a Coordinator
+  if (authStore.role !== 'coordinator') {
+    return layoutElement;
+  }
+
   layoutElement.classList.add('coordinator-layout');
 
   const sidebarNav = layoutElement.querySelector('.sidebar-nav');
@@ -76,8 +85,6 @@ export async function CoordinatorLayout(contentChild, route, router) {
     <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
   </svg>`;
 
-    const { useAuthStore } = await import('@/core/stores/auth.js');
-    const authStore = useAuthStore();
     const userPerms = authStore.permissions || [];
 
     const navItems = [
@@ -97,7 +104,7 @@ export async function CoordinatorLayout(contentChild, route, router) {
         title: 'Students',
         path: '/coordinator/students',
         icon: iconStudents,
-        perm: 'view-student'
+        anyPerms: ['view-coordinator', 'view-student']
       },
       {
         title: 'Meetings',
@@ -146,22 +153,30 @@ export async function CoordinatorLayout(contentChild, route, router) {
       </li>
     `).join('');
 
-    sidebarNav.innerHTML = `<ul>${navHTML}</ul>`;
+    const extraHTML = renderExtraSectionsHTML(getExtraWorkspaceSections(authStore), window.location.pathname, true);
+    sidebarNav.innerHTML = `<ul>${navHTML}</ul>${extraHTML}`;
+    sidebarNav.dataset.portal = 'coordinator';
+    sidebarNav.dataset.permSig = JSON.stringify({
+      role: authStore.role || '',
+      permissions: authStore.permissions || [],
+      modules: authStore.modules || [],
+      hasDesign: Boolean(authStore.user?.has_design_access),
+    });
 
     const updateActiveState = () => {
       const currentPath = window.location.pathname;
 
       sidebarNav.querySelectorAll('a').forEach(a => {
-        const path = a.getAttribute('data-path');
+        const path = a.getAttribute('data-path') || a.getAttribute('href');
 
         if (!path) return;
 
         let isActive = false;
 
-        if (path === '/coordinator') {
+        if (path === '/coordinator' || path === '/design' || path === '/finance' || path === '/faculty' || path === '/student' || path === '/admin' || path === '/dashboard') {
           isActive =
-            currentPath === '/coordinator' ||
-            currentPath === '/coordinator/';
+            currentPath === path ||
+            currentPath === `${path}/`;
         } else {
           isActive =
             currentPath === path ||
@@ -179,7 +194,7 @@ export async function CoordinatorLayout(contentChild, route, router) {
       a.addEventListener('click', (e) => {
         e.preventDefault();
 
-        const targetPath = a.getAttribute('data-path');
+        const targetPath = a.getAttribute('data-path') || a.getAttribute('href');
 
         if (targetPath) {
           router.push(targetPath);

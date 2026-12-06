@@ -1,5 +1,7 @@
 import { useAuthStore } from '../../../core/stores/auth.js';
 import { API_BASE } from '../../../core/config/api.js';
+import { DashboardLayout } from '../../../core/layouts/DashboardLayout.js';
+import { getExtraWorkspaceSections, renderExtraSectionsHTML, isSidebarLinkActive } from '../../../core/config/sidebarCatalog.js';
 import '../design.css';
 
 export function updateDesignSidebar() {
@@ -10,22 +12,16 @@ export function updateDesignSidebar() {
   sidebarNav.querySelectorAll('a').forEach(a => {
     const href = a.getAttribute('href');
     if (href) {
-      // Exact match for root design dashboard, prefix match for others
-      const isActive = (href === '/design') 
-        ? (currentPath === '/design' || currentPath === '/design/')
-        : (currentPath === href || currentPath.startsWith(href + '/'));
-
-      if (isActive) {
-        a.classList.add('active');
-      } else {
-        a.classList.remove('active');
-      }
+      a.classList.toggle('active', isSidebarLinkActive(href, currentPath));
     }
   });
 }
 
 export async function DesignLayout(contentChild, route, router) {
   const authStore = useAuthStore();
+  if (authStore.role !== 'design_head') {
+    return await DashboardLayout(contentChild, route, router);
+  }
   const currentPath = window.location.pathname;
   
   const wrapper = document.createElement('div');
@@ -103,12 +99,13 @@ export async function DesignLayout(contentChild, route, router) {
 
   const navLinksHTML = navLinks.map(mod => `
     <li>
-      <a href="${mod.path}">
+      <a href="${mod.path}" class="${isSidebarLinkActive(mod.path, currentPath) ? 'active' : ''}">
         ${mod.icon}
         <span>${mod.title}</span>
       </a>
     </li>
   `).join('');
+  const extraHTML = renderExtraSectionsHTML(getExtraWorkspaceSections(authStore), currentPath);
 
   let topbarTitle = 'DESIGN STUDIO & DASHBOARD';
   if (currentPath === '/design/profile' || route?.name === 'design-profile') {
@@ -140,6 +137,7 @@ export async function DesignLayout(contentChild, route, router) {
         <ul>
           ${navLinksHTML}
         </ul>
+        <div id="extra-workspace-sections">${extraHTML}</div>
       </nav>
     </aside>
 

@@ -185,7 +185,7 @@ class RLabZProjectsSeeder extends Seeder
                     'email'       => $email,
                     'password'    => Hash::make('student123'),
                     'role'        => 'student',
-                    'permissions' => json_encode(['view-student', 'view-projects', 'view-communication', 'view-certificates-read']),
+                    'permissions' => json_encode(['view-student', 'view-projects', 'view-communication', 'view-certificates-read', 'project.view_assigned', 'project.task.update', 'project.history.view', 'project.team.view']),
                     'created_at'  => now(),
                     'updated_at'  => now(),
                 ]);

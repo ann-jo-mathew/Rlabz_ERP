@@ -13,12 +13,14 @@ const routes = [
       {
         path: 'projects',
         name: 'student-projects',
-        component: () => import('./views/StudentProjects.js')
+        meta: { requiredAnyPermissions: ['view-projects', 'project.view_assigned'] },
+        component: () => import('@/modules/project/views/ProjectDashboard.js')
       },
       {
         path: 'projects/:id',
         name: 'student-projects-details',
-        component: () => import('./views/StudentProjects.js')
+        meta: { requiredAnyPermissions: ['view-projects', 'project.view_assigned'] },
+        component: () => import('@/modules/project/views/ProjectDetails.js')
       },
       {
         path: 'reports',

@@ -55,6 +55,8 @@ class AdminUserController extends Controller
             ['key' => 'project.client_requirements.view', 'label' => 'View Client Requirements', 'description' => 'Inspect client specifications and scope items'],
             ['key' => 'project.client_requirements.create', 'label' => 'Add Client Requirements', 'description' => 'Add new functional requirements for a project'],
             ['key' => 'project.client_requirements.update', 'label' => 'Update Client Requirements', 'description' => 'Modify existing client requirement deliverables'],
+            ['key' => 'project.history.view', 'label' => 'Project History & Dossier', 'description' => 'View project history timeline, effort ledger, and export PDF/CSV dossiers'],
+            ['key' => 'project.team.view', 'label' => 'View Project Team Roster', 'description' => 'Inspect assigned project team members, designations, and team leads'],
         ],
         'Design Studio' => [
             ['key' => 'view-design', 'label' => 'Design Studio Portal', 'description' => 'Access UI/UX design assets, tickets, and Figma sync'],
@@ -78,33 +80,54 @@ class AdminUserController extends Controller
     ];
 
     /**
+     * Permissions restricted strictly to a single matching role.
+     * Student Portal may only belong to student users; Faculty Portal only to faculty users.
+     */
+    public const ROLE_EXCLUSIVE_PERMISSIONS = [
+        'view-student' => 'student',
+        'view-faculty' => 'faculty',
+    ];
+
+    /**
+     * Strip any role-exclusive permissions that do not match the user's role.
+     */
+    protected function filterPermissionsForRole(array $permissions, string $role): array
+    {
+        return array_values(array_filter($permissions, function ($perm) use ($role) {
+            return !isset(self::ROLE_EXCLUSIVE_PERMISSIONS[$perm]) || self::ROLE_EXCLUSIVE_PERMISSIONS[$perm] === $role;
+        }));
+    }
+
+    /**
      * Default baseline permissions per role.
      */
     public const ROLE_DEFAULTS = [
         'admin' => [
             'system.admin', 'admin.manage_users', 'admin.manage_permissions', 'admin.reset_passwords', 'admin.audit_logs',
-            'view-dashboard', 'view-coordinator', 'view-faculty', 'view-finance', 'view-finance-readonly', 'view-student',
+            'view-dashboard', 'view-coordinator', 'view-finance', 'view-finance-readonly',
             'view-student-designations', 'view-projects', 'project.view_global', 'project.view_assigned', 'project.create',
             'project.close', 'project.assign_faculty', 'project.assign_students',
             'project.task.update', 'project.submission.review', 'project.client_requirements.view', 'project.client_requirements.create',
-            'project.client_requirements.update', 'view-design', 'design.create', 'design.review', 'design.approve', 'view-github',
+            'project.client_requirements.update', 'project.history.view', 'project.team.view', 'view-design', 'design.create', 'design.review', 'design.approve', 'view-github',
             'view-communication', 'view-certificates', 'view-certificates-read', 'view-audit-notifications'
         ],
         'director' => [
             'view-dashboard', 'view-finance-readonly', 'view-projects', 'view-github', 'view-audit-notifications',
-            'project.assign_faculty', 'project.view_global', 'project.client_requirements.view'
+            'project.assign_faculty', 'project.view_global', 'project.client_requirements.view',
+            'project.history.view', 'project.team.view'
         ],
         'developer' => [
             'view-dashboard', 'view-finance-readonly', 'view-projects', 'view-github', 'view-audit-notifications',
             'project.assign_faculty', 'project.view_global', 'project.client_requirements.view',
             'project.create', 'project.close', 'project.assign_students', 'project.client_requirements.create',
-            'project.client_requirements.update', 'project.module.create', 'project.task.create', 'project.task.update'
+            'project.client_requirements.update', 'project.module.create', 'project.task.create', 'project.task.update',
+            'project.history.view', 'project.team.view'
         ],
         'coordinator' => [
-            'view-coordinator', 'view-finance-readonly', 'view-student', 'view-projects', 'view-communication',
+            'view-coordinator', 'view-finance-readonly', 'view-projects', 'view-communication',
             'view-github', 'view-certificates', 'project.create', 'project.assign_students', 'project.view_global',
             'project.client_requirements.create', 'project.client_requirements.view', 'project.client_requirements.update',
-            'project.close'
+            'project.close', 'project.history.view', 'project.team.view'
         ],
         'finance' => [
             'view-finance', 'view-student-designations', 'view-projects'
@@ -115,11 +138,12 @@ class AdminUserController extends Controller
         'faculty' => [
             'view-faculty', 'view-projects', 'view-communication', 'view-github', 'project.view_assigned',
             'project.module.create', 'project.task.create', 'project.task.update', 'project.submission.review',
-            'project.client_requirements.view', 'project.client_requirements.create', 'project.client_requirements.update'
+            'project.client_requirements.view', 'project.client_requirements.create', 'project.client_requirements.update',
+            'project.history.view', 'project.team.view'
         ],
         'student' => [
             'view-student', 'view-projects', 'view-communication', 'view-github', 'view-certificates-read',
-            'project.view_assigned', 'project.task.update'
+            'project.view_assigned', 'project.task.update', 'project.history.view', 'project.team.view'
         ],
     ];
 
@@ -141,7 +165,8 @@ class AdminUserController extends Controller
 
         $hasAccess = ($role === 'admin')
             || in_array('system.admin', $permissions, true)
-            || in_array('admin.manage_users', $permissions, true);
+            || in_array('admin.manage_users', $permissions, true)
+            || in_array('admin.manage_permissions', $permissions, true);
 
         if (!$hasAccess) {
             abort(403, 'Forbidden: Administrative privileges required.');
@@ -227,6 +252,7 @@ class AdminUserController extends Controller
             'status' => 'success',
             'catalog' => self::PERMISSIONS_CATALOG,
             'role_defaults' => self::ROLE_DEFAULTS,
+            'role_exclusive_permissions' => self::ROLE_EXCLUSIVE_PERMISSIONS,
         ]);
     }
 
@@ -411,7 +437,7 @@ class AdminUserController extends Controller
         // Compute effective permissions: if provided, validate against catalog, otherwise use role defaults
         $permissions = $validated['permissions'] ?? (self::ROLE_DEFAULTS[$role] ?? []);
         $allAllowedKeys = collect(self::PERMISSIONS_CATALOG)->flatten(1)->pluck('key')->all();
-        $permissions = array_values(array_intersect($permissions, $allAllowedKeys));
+        $permissions = $this->filterPermissionsForRole(array_values(array_intersect($permissions, $allAllowedKeys)), $role);
 
         $userData = [
             'name' => $validated['name'],
@@ -548,12 +574,14 @@ class AdminUserController extends Controller
             $updateData['status'] = $newStatus;
         }
 
-        // If role changed and permissions were previously default or empty, optionally adjust
+        // If role changed, strip disallowed role-exclusive permissions and apply new defaults if empty
         if ($newRole !== $targetUser->role) {
             $currentPerms = is_string($targetUser->permissions) ? (json_decode($targetUser->permissions, true) ?: []) : [];
-            // Merge in new role defaults if current permissions were minimal or empty
-            if (empty($currentPerms)) {
+            $filteredPerms = $this->filterPermissionsForRole(is_array($currentPerms) ? $currentPerms : [], $newRole);
+            if (empty($filteredPerms)) {
                 $updateData['permissions'] = json_encode(self::ROLE_DEFAULTS[$newRole] ?? []);
+            } elseif ($filteredPerms !== $currentPerms) {
+                $updateData['permissions'] = json_encode($filteredPerms);
             }
         }
 
@@ -614,6 +642,15 @@ class AdminUserController extends Controller
                 'error' => 'Validation failed: Unknown permission keys: ' . implode(', ', $unknown),
                 'unknown_keys' => array_values($unknown),
             ], 422);
+        }
+
+        // Enforce role-exclusive permissions (Student Portal -> student only, Faculty Portal -> faculty only)
+        foreach (self::ROLE_EXCLUSIVE_PERMISSIONS as $restrictedKey => $allowedRole) {
+            if (in_array($restrictedKey, $submitted, true) && $targetUser->role !== $allowedRole) {
+                return response()->json([
+                    'error' => "Validation failed: Permission '{$restrictedKey}' can only be assigned to {$allowedRole} users.",
+                ], 422);
+            }
         }
 
         // Safety Guard: cannot remove system.admin / admin.manage_users from yourself

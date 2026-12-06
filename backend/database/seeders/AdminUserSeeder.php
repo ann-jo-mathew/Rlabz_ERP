@@ -38,6 +38,8 @@ class AdminUserSeeder extends Seeder
             'project.client_requirements.view',
             'project.client_requirements.create',
             'project.client_requirements.update',
+            'project.history.view',
+            'project.team.view',
             'view-design',
             'design.create',
             'design.review',

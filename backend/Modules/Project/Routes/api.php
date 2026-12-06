@@ -13,6 +13,8 @@ Route::group(['prefix' => 'projects', 'middleware' => [JwtMiddleware::class]], f
     Route::get('/{id}', [ProjectController::class, 'show']);
     Route::get('/{id}/github', [ProjectController::class, 'getGithubRepo']);
     Route::post('/{id}/github/verify', [ProjectController::class, 'verifyGithubRepo']);
+    Route::get('/{id}/work-logs', [ProjectController::class, 'getWorkLogs']);
+    Route::get('/{id}/requirement-changes', [ProjectController::class, 'getRequirementChanges']);
     Route::post('/{id}/close', [ProjectController::class, 'close']);
 
     Route::post('/{id}/faculty', [ProjectAssignmentController::class, 'assignFaculty']);

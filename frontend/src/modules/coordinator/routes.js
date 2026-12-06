@@ -32,7 +32,7 @@ const routes = [
       {
         path: 'students',
         name: 'coordinator-students',
-        meta: { requiredAnyPermissions: ['view-student'] },
+        meta: { requiredAnyPermissions: ['view-coordinator', 'view-student'] },
         component: () => import('./views/CoordinatorStudents.js')
       },
       {

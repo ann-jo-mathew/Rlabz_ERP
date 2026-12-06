@@ -73,28 +73,28 @@ class FullDatabaseDemoSeeder extends Seeder
                 'email' => 'alex.varghese@rajagiri.edu',
                 'password' => Hash::make('student123'),
                 'role' => 'student',
-                'permissions' => json_encode(['view-student', 'view-projects', 'view-communication', 'view-github', 'view-certificates-read']),
+                'permissions' => json_encode(['view-student', 'view-projects', 'view-communication', 'view-github', 'view-certificates-read', 'project.view_assigned', 'project.task.update', 'project.history.view', 'project.team.view']),
             ],
             [
                 'name' => 'Rhea Mathew',
                 'email' => 'rhea.mathew@rajagiri.edu',
                 'password' => Hash::make('student123'),
                 'role' => 'student',
-                'permissions' => json_encode(['view-student', 'view-projects', 'view-communication', 'view-github', 'view-certificates-read']),
+                'permissions' => json_encode(['view-student', 'view-projects', 'view-communication', 'view-github', 'view-certificates-read', 'project.view_assigned', 'project.task.update', 'project.history.view', 'project.team.view']),
             ],
             [
                 'name' => 'Karan Nair',
                 'email' => 'karan.nair@rajagiri.edu',
                 'password' => Hash::make('student123'),
                 'role' => 'student',
-                'permissions' => json_encode(['view-student', 'view-projects', 'view-communication', 'view-github', 'view-certificates-read']),
+                'permissions' => json_encode(['view-student', 'view-projects', 'view-communication', 'view-github', 'view-certificates-read', 'project.view_assigned', 'project.task.update', 'project.history.view', 'project.team.view']),
             ],
             [
                 'name' => 'Meera Kurien',
                 'email' => 'meera.kurien@rajagiri.edu',
                 'password' => Hash::make('student123'),
                 'role' => 'student',
-                'permissions' => json_encode(['view-student', 'view-projects', 'view-communication', 'view-github', 'view-certificates-read']),
+                'permissions' => json_encode(['view-student', 'view-projects', 'view-communication', 'view-github', 'view-certificates-read', 'project.view_assigned', 'project.task.update', 'project.history.view', 'project.team.view']),
             ],
         ];
 

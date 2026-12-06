@@ -589,6 +589,16 @@ export function AdminUsers(route, router) {
     }
   }
 
+  const ROLE_EXCLUSIVE_PERMS = {
+    'view-student': 'student',
+    'view-faculty': 'faculty',
+  };
+
+  function isPermissionAllowedForRole(permKey, role) {
+    const requiredRole = ROLE_EXCLUSIVE_PERMS[permKey];
+    return !requiredRole || requiredRole === role;
+  }
+
   // Open Permissions Editor
   async function openPermissionsEditor(id) {
     try {
@@ -596,7 +606,10 @@ export function AdminUsers(route, router) {
       if (res.ok) {
         const body = await res.json();
         selectedUser = body;
-        selectedUserPermissions = [...(body.user?.permissions || [])];
+        const targetRole = body.user?.role || '';
+        selectedUserPermissions = [...(body.user?.permissions || [])].filter((k) =>
+          isPermissionAllowedForRole(k, targetRole)
+        );
         activeModal = 'permissions';
         render();
       }
@@ -1149,17 +1162,20 @@ export function AdminUsers(route, router) {
 
             <!-- Permission Modules List -->
             <div class="admin-perm-container">
-              ${Object.entries(cat).map(([domain, perms]) => `
+              ${Object.entries(cat).map(([domain, perms]) => {
+                const visiblePerms = perms.filter((p) => isPermissionAllowedForRole(p.key, u.role));
+                if (visiblePerms.length === 0) return '';
+                return `
                 <div class="admin-perm-group">
                   <div class="admin-perm-header">
-                    <span>${escapeHtml(domain)} (${perms.length})</span>
+                    <span>${escapeHtml(domain)} (${visiblePerms.length})</span>
                     <div style="display:flex; gap:0.5rem;">
                       <button type="button" class="btn-perm-group-select" data-domain="${escapeHtml(domain)}" data-action="all" style="background:none; border:none; color:#059669; font-size:0.72rem; font-weight:700; cursor:pointer;">Select All</button>
                       <button type="button" class="btn-perm-group-select" data-domain="${escapeHtml(domain)}" data-action="none" style="background:none; border:none; color:#64748b; font-size:0.72rem; font-weight:700; cursor:pointer;">Clear</button>
                     </div>
                   </div>
                   <div class="admin-perm-grid">
-                    ${perms.map(p => {
+                    ${visiblePerms.map(p => {
                       const isChecked = selectedUserPermissions.includes(p.key);
                       const isDefault = defaults.includes(p.key);
                       return `
@@ -1178,7 +1194,8 @@ export function AdminUsers(route, router) {
                     }).join('')}
                   </div>
                 </div>
-              `).join('')}
+              `;
+              }).join('')}
             </div>
           </div>
           <div class="admin-modal-footer">
@@ -1249,6 +1266,9 @@ export function AdminUsers(route, router) {
         const data = await res.json();
         if (res.ok) {
           toast(data.message || 'Permissions updated successfully.');
+          if (Number(selectedUser.user.id) === Number(authStore.user?.id)) {
+            await authStore.refreshProfile(true);
+          }
           activeModal = null;
           await loadUsers(pagination.current_page);
         } else {

@@ -19,6 +19,16 @@ const MODULE_PATH_MAP = {
   profile: '/profile'
 };
 
+function hasPortalRoleAccess(modName, allowedRoles, userRole) {
+  if (modName === 'student' || modName === 'faculty') {
+    return userRole === modName;
+  }
+  if (modName === 'director' || modName === 'developer') {
+    return !allowedRoles || allowedRoles.includes(userRole);
+  }
+  return true;
+}
+
 // ─── Fix 4: cache getSafeDefaultRoute per token — avoids re-scanning all
 //            modules on every single navigation event ────────────────────────
 let _routeCache = { token: null, role: null, route: null };
@@ -40,16 +50,19 @@ export function getSafeDefaultRoute(authStore) {
   const userModules = authStore.modules || [];
   const userRole = authStore.role;
 
+  const adminPerms = ['system.admin', 'admin.manage_users', 'admin.manage_permissions', 'admin.reset_passwords', 'admin.audit_logs'];
+  const userHasAdminPerm = userRole === 'admin' || adminPerms.some(p => authStore.permissions?.includes(p));
+
   if (cand && cand !== '/login') {
     // Check if user has access to cand's module
     const targetMod = modules.find(m => m.path === cand || cand.startsWith(m.path));
     if (targetMod) {
       const modName = targetMod.name;
-      const hasMod = userModules.includes(modName) || (modName === 'admin' && (userRole === 'admin' || authStore.permissions?.includes('admin.manage_users') || authStore.permissions?.includes('system.admin')));
+      const hasMod = userModules.includes(modName) || (modName === 'admin' && userHasAdminPerm);
       const hasAnyPerm = !targetMod.requiredAnyPermissions || targetMod.requiredAnyPermissions.some(p => authStore.permissions?.includes(p));
-      const hasRole = !targetMod.allowedRoles || targetMod.allowedRoles.includes(userRole);
+      const hasRole = hasPortalRoleAccess(modName, targetMod.allowedRoles, userRole);
       
-      if (hasMod && hasAnyPerm && (hasRole || modName === 'admin')) {
+      if (hasMod && (hasAnyPerm || (modName === 'admin' && userHasAdminPerm)) && hasRole) {
         _routeCache = { token, role, route: cand };
         return cand;
       }
@@ -61,12 +74,12 @@ export function getSafeDefaultRoute(authStore) {
     if (mod.name === 'auth') continue;
     if (mod.name === 'profile') continue;
 
-    const hasMod = userModules.includes(mod.name) || (mod.name === 'admin' && (userRole === 'admin' || authStore.permissions?.includes('admin.manage_users') || authStore.permissions?.includes('system.admin')));
+    const hasMod = userModules.includes(mod.name) || (mod.name === 'admin' && userHasAdminPerm);
     if (!hasMod) continue;
 
-    if (mod.allowedRoles && !mod.allowedRoles.includes(userRole) && mod.name !== 'admin') continue;
+    if (!hasPortalRoleAccess(mod.name, mod.allowedRoles, userRole)) continue;
 
-    if (mod.requiredAnyPermissions && !mod.requiredAnyPermissions.some(p => authStore.permissions?.includes(p))) continue;
+    if (mod.requiredAnyPermissions && !mod.requiredAnyPermissions.some(p => authStore.permissions?.includes(p)) && !(mod.name === 'admin' && userHasAdminPerm)) continue;
 
     const result = mod.path || MODULE_PATH_MAP[mod.name] || '/profile';
     _routeCache = { token, role, route: result };
@@ -82,8 +95,14 @@ export function invalidateRouteCache() {
   _routeCache = { token: null, role: null, route: null };
 }
 
-export function authGuard(to, from, next) {
+export async function authGuard(to, from, next) {
   const authStore = useAuthStore();
+  if (authStore.isAuthenticated) {
+    const stillValid = await authStore.refreshProfile(false);
+    if (!stillValid) {
+      return to.path === '/login' || to.path === '/auth/login' ? next() : next('/login');
+    }
+  }
   const isAuthenticated = authStore.isAuthenticated;
   const safeDefaultRoute = getSafeDefaultRoute(authStore);
 
@@ -115,22 +134,29 @@ export function authGuard(to, from, next) {
 
   // 3. Module permission check for authenticated users
   if (isAuthenticated && to.meta?.moduleName && to.meta.moduleName !== 'auth' && to.meta.moduleName !== 'profile') {
-    const allowedModules = authStore.modules;
-    
-    // Failsafe: if modules array is entirely missing (stale localStorage), force logout
-    if (!allowedModules || !Array.isArray(allowedModules)) {
+    const rawModules = authStore.user?.modules;
+
+    // Failsafe: if modules array is entirely missing on user (stale localStorage), force logout
+    if (!authStore.user || !Array.isArray(rawModules)) {
       authStore.logout();
       return next('/login');
     }
+    const allowedModules = rawModules;
 
-    if (!allowedModules.includes(to.meta.moduleName) && !(to.meta.moduleName === 'admin' && (authStore.role === 'admin' || authStore.permissions?.includes('admin.manage_users') || authStore.permissions?.includes('system.admin')))) {
+    const adminPerms = ['system.admin', 'admin.manage_users', 'admin.manage_permissions', 'admin.reset_passwords', 'admin.audit_logs'];
+    const hasAdminPerm = to.meta?.moduleName === 'admin' && (
+      authStore.role === 'admin' ||
+      adminPerms.some(p => authStore.permissions?.includes(p))
+    );
+
+    if (!allowedModules.includes(to.meta.moduleName) && !hasAdminPerm) {
       return safeRedirect(safeDefaultRoute);
     }
 
-    // Check module-level role restrictions from manifest
+    // Check module-level role restrictions for role-exclusive portals (director, developer, student, faculty)
+    // so explicit Admin permission grants across other modules (Coordinator, Design, Finance, etc.) work seamlessly.
     const targetModule = modules.find(m => m.name === to.meta.moduleName);
-    const hasAdminPerm = to.meta?.moduleName === 'admin' && (authStore.role === 'admin' || authStore.permissions?.includes('admin.manage_users') || authStore.permissions?.includes('system.admin'));
-    if (targetModule && targetModule.allowedRoles && !targetModule.allowedRoles.includes(authStore.role) && !hasAdminPerm) {
+    if (targetModule && !hasPortalRoleAccess(targetModule.name, targetModule.allowedRoles, authStore.role)) {
       return safeRedirect(safeDefaultRoute);
     }
 

@@ -33,14 +33,14 @@ const directorChildren = [
     path: 'students',
     name: 'director-dashboard-students',
     title: 'DIRECTOR DASHBOARD',
-    meta: { requiredAnyPermissions: ['view-student'] },
+    meta: { requiredAnyPermissions: ['view-dashboard', 'view-student'] },
     component: () => import('./views/DirectorStudents.js')
   },
   {
     path: 'students/:id',
     name: 'director-dashboard-student-detail',
     title: 'DIRECTOR DASHBOARD',
-    meta: { requiredAnyPermissions: ['view-student'] },
+    meta: { requiredAnyPermissions: ['view-dashboard', 'view-student'] },
     component: () => import('./views/DirectorStudentDetail.js')
   },
   {

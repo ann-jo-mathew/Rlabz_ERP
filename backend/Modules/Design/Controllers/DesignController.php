@@ -12,6 +12,31 @@ use Carbon\Carbon;
 class DesignController extends Controller
 {
     /**
+     * Resolve authenticated user object from JwtMiddleware payload (array or object).
+     */
+    protected function resolveAuthUser(Request $request): ?object
+    {
+        $raw = $request->attributes->get('auth_user')
+            ?? $request->get('auth_user')
+            ?? $request->input('auth_user');
+
+        if (!$raw) {
+            return null;
+        }
+        if (is_array($raw)) {
+            $id = $raw['sub'] ?? ($raw['id'] ?? null);
+            return (object) array_merge($raw, ['id' => $id]);
+        }
+        if (is_object($raw)) {
+            if (!isset($raw->id) && isset($raw->sub)) {
+                $raw->id = $raw->sub;
+            }
+            return $raw;
+        }
+        return null;
+    }
+
+    /**
      * Helper to log audit actions immutably
      */
     protected function logAudit($ticketId, $userId, $action, $prev = null, $new = null, $reason = null)
@@ -65,7 +90,7 @@ class DesignController extends Controller
      */
     public function getDashboard(Request $request)
     {
-        $user = $request->attributes->get('auth_user') ?? (object)['id' => 17, 'role' => 'design_head'];
+        $user = $this->resolveAuthUser($request) ?? (object)['id' => 17, 'role' => 'design_head'];
         $role = $user->role ?? 'design_head';
         $userId = $user->id ?? 17;
 
@@ -158,7 +183,7 @@ class DesignController extends Controller
             );
 
         // Enforce student-level scoping if authenticated user is a student
-        $auth = $request->attributes->get('auth_user') ?? $request->get('auth_user');
+        $auth = $this->resolveAuthUser($request);
         $userRole = is_object($auth) ? ($auth->role ?? null) : (is_array($auth) ? ($auth['role'] ?? null) : null);
         $userId = is_object($auth) ? ($auth->id ?? $auth->sub ?? null) : (is_array($auth) ? ($auth['id'] ?? $auth['sub'] ?? null) : null);
         if ($userRole === 'student' && $userId) {
@@ -240,7 +265,7 @@ class DesignController extends Controller
         ];
         $standardDivision = $divisionMap[$validated['requesting_division']] ?? $validated['requesting_division'];
 
-        $auth = $request->attributes->get('auth_user');
+        $auth = $this->resolveAuthUser($request);
         $requesterId = $auth->id ?? 3;
 
         $created = DB::transaction(function () use ($validated, $standardDivision, $requesterId) {
@@ -347,7 +372,7 @@ class DesignController extends Controller
         }
 
         // Enforce role-based access: Students can only view tickets assigned to them
-        $auth = $request->attributes->get('auth_user');
+        $auth = $this->resolveAuthUser($request);
         if ($auth && $auth->role === 'student') {
             if ($ticket->assigned_to != $auth->id) {
                 return response()->json([
@@ -424,7 +449,7 @@ class DesignController extends Controller
      */
     public function assignTicket(Request $request, $id)
     {
-        $auth = $request->attributes->get('auth_user');
+        $auth = $this->resolveAuthUser($request);
         if ($auth && $auth->role === 'student') {
             return response()->json([
                 'status' => 'error',
@@ -454,7 +479,7 @@ class DesignController extends Controller
             ], 422);
         }
 
-        $auth = $request->attributes->get('auth_user');
+        $auth = $this->resolveAuthUser($request);
         $actorId = $auth->id ?? 17;
 
         $isReassignment = !empty($ticket->assigned_to) && $ticket->assigned_to != $validated['assigned_to'];
@@ -570,7 +595,7 @@ class DesignController extends Controller
             ], 422);
         }
 
-        $auth = $request->attributes->get('auth_user');
+        $auth = $this->resolveAuthUser($request);
         // Designers cannot close or approve their own tickets
         if (in_array($validated['status'], ['Approved', 'Closed'])) {
             if ($auth && $auth->role === 'student') {
@@ -616,7 +641,7 @@ class DesignController extends Controller
             $updateData['actual_hours_logged'] = $validated['actual_hours'];
         }
 
-        $auth = $request->attributes->get('auth_user');
+        $auth = $this->resolveAuthUser($request);
         $actorId = $auth->id ?? 17;
         $oldStatus = $ticket->status;
         $newStatus = $validated['status'];
@@ -658,7 +683,7 @@ class DesignController extends Controller
             return response()->json(['status' => 'error', 'message' => 'Ticket not found'], 404);
         }
 
-        $auth = $request->attributes->get('auth_user');
+        $auth = $this->resolveAuthUser($request);
 
         // Check if student is assigned to this ticket
         if ($auth && $auth->role === 'student') {
@@ -799,7 +824,7 @@ class DesignController extends Controller
         ]);
 
         $ticket = DB::table('design_tickets')->where('id', $id)->first();
-        $auth = $request->attributes->get('auth_user');
+        $auth = $this->resolveAuthUser($request);
         $userId = $auth->id ?? 17;
 
         $commentId = DB::table('design_comments')->insertGetId([
@@ -842,7 +867,7 @@ class DesignController extends Controller
      */
     public function resolveComment(Request $request, $id)
     {
-        $auth = $request->attributes->get('auth_user');
+        $auth = $this->resolveAuthUser($request);
         $userId = $auth->id ?? 17;
 
         $comment = DB::table('design_comments')->where('id', $id)->first();
@@ -876,7 +901,7 @@ class DesignController extends Controller
             return response()->json(['status' => 'error', 'message' => 'Ticket not found'], 404);
         }
 
-        $auth = $request->attributes->get('auth_user');
+        $auth = $this->resolveAuthUser($request);
         if ($auth && $auth->role === 'student') {
             return response()->json([
                 'status' => 'error',
@@ -956,7 +981,7 @@ class DesignController extends Controller
             return response()->json(['status' => 'error', 'message' => 'Ticket not found'], 404);
         }
 
-        $auth = $request->attributes->get('auth_user');
+        $auth = $this->resolveAuthUser($request);
         if ($auth && $auth->role === 'student') {
             return response()->json([
                 'status' => 'error',
@@ -1441,7 +1466,7 @@ class DesignController extends Controller
             'downloadable_kits' => 'nullable|array',
         ]);
 
-        $auth = $request->attributes->get('auth_user');
+        $auth = $this->resolveAuthUser($request);
         $userId = $auth->id ?? 17;
 
         // Generate a clean slug
@@ -1516,7 +1541,7 @@ class DesignController extends Controller
             'is_active' => 'nullable|boolean',
         ]);
 
-        $auth = $request->attributes->get('auth_user');
+        $auth = $this->resolveAuthUser($request);
         $userId = $auth->id ?? 17;
 
         $updateData = ['updated_at' => Carbon::now()];
@@ -1568,7 +1593,7 @@ class DesignController extends Controller
             'updated_at' => Carbon::now(),
         ]);
 
-        $auth = $request->attributes->get('auth_user');
+        $auth = $this->resolveAuthUser($request);
         $userId = $auth->id ?? 17;
         $statusStr = $newStatus ? 'activated' : 'deactivated';
         $this->logAudit(null, $userId, 'brand_kit_status_changed', (string)$kit->is_active, (string)$newStatus, "Brand kit '{$kit->name}' {$statusStr}");
@@ -1739,7 +1764,7 @@ class DesignController extends Controller
             ]
         );
 
-        $auth = $request->attributes->get('auth_user');
+        $auth = $this->resolveAuthUser($request);
         $actorId = $auth['id'] ?? ($auth['sub'] ?? 17);
         $this->logAudit(null, $actorId, 'team_member_added', null, [
             'user_id' => $userId,
@@ -1820,7 +1845,7 @@ class DesignController extends Controller
             'updated_at' => now(),
         ]);
 
-        $auth = $request->attributes->get('auth_user');
+        $auth = $this->resolveAuthUser($request);
         $actorId = $auth['id'] ?? ($auth['sub'] ?? 17);
         $this->logAudit(null, $actorId, 'designer_account_created', null, [
             'user_id' => $userId,
@@ -1859,7 +1884,7 @@ class DesignController extends Controller
             'updated_at' => now(),
         ]);
 
-        $auth = $request->attributes->get('auth_user');
+        $auth = $this->resolveAuthUser($request);
         $actorId = $auth['id'] ?? ($auth['sub'] ?? 17);
         $action = $newActive ? 'membership_activated' : 'membership_deactivated';
         $user = DB::table('users')->where('id', $id)->first();
@@ -1880,7 +1905,7 @@ class DesignController extends Controller
      */
     public function updateUserProfile(Request $request, $id)
     {
-        $auth = $request->attributes->get('auth_user');
+        $auth = $this->resolveAuthUser($request);
         if ($auth && $auth->role === 'student') {
             if ($auth->id != $id) {
                 return response()->json([
@@ -1926,7 +1951,7 @@ class DesignController extends Controller
      */
     public function reassignTicket(Request $request, $id)
     {
-        $auth = $request->attributes->get('auth_user');
+        $auth = $this->resolveAuthUser($request);
         if ($auth && $auth->role === 'student') {
             return response()->json([
                 'status' => 'error',
@@ -1963,7 +1988,7 @@ class DesignController extends Controller
 
         DB::table('design_tickets')->where('id', $id)->update($update);
 
-        $auth = $request->attributes->get('auth_user');
+        $auth = $this->resolveAuthUser($request);
         $actorId = $auth['id'] ?? ($auth['sub'] ?? 17);
         $this->logAudit($id, $actorId, 'reassigned', $prevAssignee, $newAssignee, $validated['reason']);
 
@@ -1988,7 +2013,7 @@ class DesignController extends Controller
      */
     public function getNotifications(Request $request)
     {
-        $auth = $request->attributes->get('auth_user');
+        $auth = $this->resolveAuthUser($request);
         $userId = $auth->id ?? 17;
 
         $notifs = DB::table('notifications')

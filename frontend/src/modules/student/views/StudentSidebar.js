@@ -1,6 +1,7 @@
 import { useAuthStore } from '@/core/stores/auth.js';
 import { getStudentProfilePhoto } from './studentStore.js';
 import { updateTopBarAvatar } from '@/core/layouts/DashboardLayout.js';
+import { getExtraWorkspaceSections, renderExtraSectionsHTML, isSidebarLinkActive } from '@/core/config/sidebarCatalog.js';
 export { updateTopBarAvatar };
 
 export function updateStudentNavbarAvatar() {
@@ -13,7 +14,7 @@ export function updateStudentNavbarAvatar() {
 export function renderStudentSidebar() {
   const authStore = useAuthStore();
   const currentPath = window.location.pathname;
-  if (authStore.role !== 'student' && !currentPath.startsWith('/student')) {
+  if (authStore.role !== 'student') {
     return;
   }
 
@@ -47,16 +48,23 @@ export function renderStudentSidebar() {
     } catch (_) {}
   }
 
-  // Render the student specific links only if not already done or if design access changed
+  // Render the student specific links and any Admin-granted extra workspaces
+  const permSig = JSON.stringify({
+    role: authStore.role || '',
+    permissions: authStore.permissions || [],
+    modules: authStore.modules || [],
+    hasDesign: hasDesignAccess,
+  });
   const lastDesignAccess = sidebarNav.dataset.hasDesignAccess;
-  if (sidebarNav.dataset.portal !== 'student' || !sidebarNav.querySelector('a[href="/student/work-logs"]') || lastDesignAccess !== String(hasDesignAccess)) {
+  if (sidebarNav.dataset.portal !== 'student' || sidebarNav.dataset.permSig !== permSig || !sidebarNav.querySelector('a[href="/student/work-logs"]') || lastDesignAccess !== String(hasDesignAccess)) {
     sidebarNav.dataset.portal = 'student';
+    sidebarNav.dataset.permSig = permSig;
     sidebarNav.dataset.hasDesignAccess = String(hasDesignAccess);
 
     const studentItems = [
       { title: 'Dashboard', path: '/student', icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect></svg>`, perm: 'view-student' },
-      { title: 'My Projects', path: '/student/projects', icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>`, perm: 'view-projects' },
-      ...(hasDesignAccess ? [{ title: 'Design', path: '/student/design', icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><path d="m4.93 4.93 4.24 4.24"></path><path d="m14.83 9.17 4.24-4.24"></path><path d="m14.83 14.83 4.24 4.24"></path><path d="m9.17 14.83-4.24 4.24"></path><circle cx="12" cy="12" r="4"></circle></svg>`, perm: 'view-design' }] : []),
+      { title: 'My Projects', path: '/student/projects', icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>`, anyPerms: ['view-projects', 'project.view_assigned', 'project.view_global'] },
+      ...(hasDesignAccess ? [{ title: 'Design', path: '/student/design', icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><path d="m4.93 4.93 4.24 4.24"></path><path d="m14.83 9.17 4.24-4.24"></path><path d="m14.83 14.83 4.24 4.24"></path><path d="m9.17 14.83-4.24 4.24"></path><circle cx="12" cy="12" r="4"></circle></svg>`, anyPerms: ['view-design', 'design.create', 'design.review', 'design.approve'] }] : []),
       { title: 'Progress Reports', path: '/student/reports', icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="9" y1="18" x2="15" y2="18"></line><line x1="10" y1="14" x2="14" y2="14"></line><path d="M21 16V8a2 2 0 0 0-1.95-2H20a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2h.05A2 2 0 0 0 2 8v8a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2z"></path></svg>`, perm: 'view-student' },
       { title: 'Work Logs', path: '/student/work-logs', icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>`, perm: 'view-student' },
       { title: 'Certificates', path: '/student/certificates', icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="7"></circle><polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88"></polyline></svg>`, anyPerms: ['view-certificates', 'view-certificates-read'] },
@@ -71,6 +79,7 @@ export function renderStudentSidebar() {
       if (item.anyPerms) return item.anyPerms.some(p => userPerms.includes(p));
       return true;
     });
+    const extraHTML = renderExtraSectionsHTML(getExtraWorkspaceSections(authStore), currentPath);
 
     sidebarNav.innerHTML = `
       <ul>
@@ -83,6 +92,7 @@ export function renderStudentSidebar() {
           </li>
         `).join('')}
       </ul>
+      ${extraHTML}
     `;
   }
 
@@ -90,8 +100,7 @@ export function renderStudentSidebar() {
   sidebarNav.querySelectorAll('a').forEach(a => {
     const href = a.getAttribute('href');
     if (href) {
-      const isActive = currentPath === href || (href !== '/student' && currentPath.startsWith(href));
-      a.className = isActive ? 'active' : '';
+      a.className = isSidebarLinkActive(href, currentPath) ? 'active' : '';
     }
   });
 }

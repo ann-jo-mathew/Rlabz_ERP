@@ -1,5 +1,6 @@
 import { DashboardLayout } from '@/core/layouts/DashboardLayout.js';
 import { useAuthStore } from '@/core/stores/auth.js';
+import { getExtraWorkspaceSections, renderExtraSectionsHTML, hasPerm } from '@/core/config/sidebarCatalog.js';
 import '../dashboard/dashboard.css';
 
 export async function DeveloperLayout(contentChild, route, router) {
@@ -7,6 +8,9 @@ export async function DeveloperLayout(contentChild, route, router) {
   const layoutElement = await DashboardLayout(contentChild, route, router);
 
   const authStore = useAuthStore();
+  if (authStore.role !== 'developer') {
+    return layoutElement;
+  }
 
   // Set topbar user profile display to say "Developer"
   const userNameEl = layoutElement.querySelector('.topbar .user-name');
@@ -32,22 +36,25 @@ export async function DeveloperLayout(contentChild, route, router) {
     const iconAudit = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>`;
 
     const navItems = [
-      { title: 'Developer Overview', path: '/developer', icon: iconOverview },
-      { title: 'Projects & Proposals', path: '/developer/projects', icon: iconProjects },
-      { title: 'Student Track Roster', path: '/developer/students', icon: iconStudents },
-      { title: 'Client Requirements', path: '/developer/clients', icon: iconClients },
-      { title: 'Finance & Payroll (Read-Only)', path: '/developer/finance', icon: iconFinance },
-      { title: 'System Audit Log', path: '/developer/audit', icon: iconAudit }
+      { title: 'Developer Overview', path: '/developer', icon: iconOverview, perm: 'view-dashboard' },
+      { title: 'Projects & Proposals', path: '/developer/projects', icon: iconProjects, anyPerms: ['view-projects', 'project.view_global'] },
+      { title: 'Student Track Roster', path: '/developer/students', icon: iconStudents, anyPerms: ['view-dashboard', 'view-student'] },
+      { title: 'Client Requirements', path: '/developer/clients', icon: iconClients, anyPerms: ['project.client_requirements.view', 'project.client_requirements.create'] },
+      { title: 'Finance & Payroll (Read-Only)', path: '/developer/finance', icon: iconFinance, anyPerms: ['view-finance', 'view-finance-readonly'] },
+      { title: 'System Audit Log', path: '/developer/audit', icon: iconAudit, perm: 'view-audit-notifications' }
     ];
 
+    const userPerms = authStore.permissions || [];
+    const visibleItems = navItems.filter(item => hasPerm(item, userPerms));
     const currentPath = window.location.pathname;
+    const extraHTML = renderExtraSectionsHTML(getExtraWorkspaceSections(authStore), currentPath);
 
     const navHTML = `
       <div class="sidebar-section-title" style="padding: 0.75rem 1.25rem 0.25rem; font-size: 0.7rem; font-weight: 700; color: #9ca3af; text-transform: uppercase; letter-spacing: 0.05em;">
         Developer Operations
       </div>
       <ul>
-        ${navItems.map(item => {
+        ${visibleItems.map(item => {
           const isActive = (item.path === '/developer' && (currentPath === '/developer' || currentPath === '/developer/' || currentPath === '/dashboard' || currentPath === '/dashboard/')) || 
                            (item.path !== '/developer' && (currentPath.startsWith(item.path) || currentPath.startsWith(item.path.replace('/developer', '/dashboard'))));
           return `
@@ -60,10 +67,17 @@ export async function DeveloperLayout(contentChild, route, router) {
           `;
         }).join('')}
       </ul>
+      ${extraHTML}
     `;
 
     sidebarNav.innerHTML = navHTML;
     sidebarNav.dataset.portal = 'developer';
+    sidebarNav.dataset.permSig = JSON.stringify({
+      role: authStore.role || '',
+      permissions: authStore.permissions || [],
+      modules: authStore.modules || [],
+      hasDesign: Boolean(authStore.user?.has_design_access),
+    });
   }
 
   return layoutElement;

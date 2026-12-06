@@ -1,5 +1,6 @@
 import { DashboardLayout } from '@/core/layouts/DashboardLayout.js';
 import { useAuthStore } from '@/core/stores/auth.js';
+import { getExtraWorkspaceSections, renderExtraSectionsHTML, isSidebarLinkActive } from '@/core/config/sidebarCatalog.js';
 import './dashboard.css';
 
 export async function DirectorLayout(contentChild, route, router) {
@@ -7,6 +8,9 @@ export async function DirectorLayout(contentChild, route, router) {
   const layoutElement = await DashboardLayout(contentChild, route, router);
 
   const authStore = useAuthStore();
+  if (authStore.role !== 'director' && authStore.role !== 'developer') {
+    return layoutElement;
+  }
 
   // Clean topbar user profile display to say "Director" or "Developer" instead of "Director & Co-ordinator"
   const userNameEl = layoutElement.querySelector('.topbar .user-name');
@@ -40,11 +44,10 @@ export async function DirectorLayout(contentChild, route, router) {
     const iconFinance = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"></line><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>`;
     const iconAudit = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>`;
 
-    const authStore = useAuthStore();
     const navItems = [
       { title: authStore.role === 'developer' ? 'Developer Overview' : 'Director Overview', path: '/dashboard', icon: iconOverview, perm: 'view-dashboard' },
       { title: 'Projects & Proposals', path: '/dashboard/projects', icon: iconProjects, anyPerms: ['view-projects', 'project.view_global'] },
-      { title: 'Student Track Roster', path: '/dashboard/students', icon: iconStudents, perm: 'view-student' },
+      { title: 'Student Track Roster', path: '/dashboard/students', icon: iconStudents, anyPerms: ['view-dashboard', 'view-student'] },
       { title: 'Client Requirements', path: '/dashboard/clients', icon: iconClients, anyPerms: ['project.client_requirements.view', 'project.client_requirements.create'] },
       { title: 'Finance Oversight', path: '/dashboard/finance', icon: iconFinance, anyPerms: ['view-finance', 'view-finance-readonly'] },
       { title: 'System Audit Log', path: '/dashboard/audit', icon: iconAudit, perm: 'view-audit-notifications' }
@@ -66,29 +69,22 @@ export async function DirectorLayout(contentChild, route, router) {
       </li>
     `).join('');
 
-    sidebarNav.innerHTML = `<ul>${navHTML}</ul>`;
-    sidebarNav.dataset.portal = 'director';
+    const extraHTML = renderExtraSectionsHTML(getExtraWorkspaceSections(authStore), window.location.pathname, true);
+    sidebarNav.innerHTML = `<ul>${navHTML}</ul>${extraHTML}`;
+    sidebarNav.dataset.portal = authStore.role || 'director';
+    sidebarNav.dataset.permSig = JSON.stringify({
+      role: authStore.role || '',
+      permissions: authStore.permissions || [],
+      modules: authStore.modules || [],
+      hasDesign: Boolean(authStore.user?.has_design_access),
+    });
 
     const updateActiveState = () => {
       const currentPath = window.location.pathname;
       sidebarNav.querySelectorAll('a').forEach(a => {
         const path = a.getAttribute('data-path') || a.getAttribute('href');
         if (!path) return;
-
-        let isActive = false;
-        if (path === '/dashboard' || path === '/dashboard/') {
-          // Director Overview is ONLY active when path is exactly /dashboard or /dashboard/
-          isActive = (currentPath === '/dashboard' || currentPath === '/dashboard/');
-        } else {
-          // Sub-routes match exactly or prefix match (e.g. /dashboard/projects)
-          isActive = (currentPath === path || currentPath === `${path}/` || currentPath.startsWith(`${path}/`));
-        }
-
-        if (isActive) {
-          a.classList.add('active');
-        } else {
-          a.classList.remove('active');
-        }
+        a.classList.toggle('active', isSidebarLinkActive(path, currentPath));
       });
     };
 
@@ -100,7 +96,7 @@ export async function DirectorLayout(contentChild, route, router) {
     sidebarNav.querySelectorAll('a').forEach(a => {
       a.addEventListener('click', (e) => {
         e.preventDefault();
-        const targetPath = a.getAttribute('data-path');
+        const targetPath = a.getAttribute('data-path') || a.getAttribute('href');
         if (targetPath) {
           router.push(targetPath);
           setTimeout(updateActiveState, 10);

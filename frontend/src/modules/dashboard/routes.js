@@ -53,7 +53,7 @@ const routes = [
       {
         path: 'students',
         name: 'dashboard-students',
-        meta: { requiredAnyPermissions: ['view-student'] },
+        meta: { requiredAnyPermissions: ['view-dashboard', 'view-student'] },
         component: async () => {
           const authStore = useAuthStore();
           return authStore.role === 'developer'
@@ -64,7 +64,7 @@ const routes = [
       {
         path: 'students/:id',
         name: 'dashboard-student-detail',
-        meta: { requiredAnyPermissions: ['view-student'] },
+        meta: { requiredAnyPermissions: ['view-dashboard', 'view-student'] },
         component: async () => {
           const authStore = useAuthStore();
           return authStore.role === 'developer'
