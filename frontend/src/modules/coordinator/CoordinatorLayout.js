@@ -173,7 +173,7 @@ export async function CoordinatorLayout(contentChild, route, router) {
 
         let isActive = false;
 
-        if (path === '/coordinator' || path === '/design' || path === '/finance' || path === '/faculty' || path === '/student' || path === '/admin' || path === '/dashboard') {
+        if (path === '/coordinator' || path === '/design' || path === '/finance' || path === '/faculty' || path === '/student' || path === '/admin' || path === '/director') {
           isActive =
             currentPath === path ||
             currentPath === `${path}/`;

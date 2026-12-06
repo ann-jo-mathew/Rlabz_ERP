@@ -10,11 +10,10 @@ export function DirectorHome(route, router) {
 
   const getDirectorPath = (targetSubpath) => {
     let sub = targetSubpath.startsWith('/') ? targetSubpath : '/' + targetSubpath;
-    if (sub.startsWith('/director') || sub.startsWith('/dashboard')) {
+    if (sub.startsWith('/director') || sub.startsWith('/developer')) {
       return sub;
     }
-    const isDirectorPrefix = window.location.pathname.startsWith('/director');
-    const base = isDirectorPrefix ? '/director' : '/dashboard';
+    const base = window.location.pathname.startsWith('/developer') ? '/developer' : '/director';
     return `${base}${sub}`;
   };
 

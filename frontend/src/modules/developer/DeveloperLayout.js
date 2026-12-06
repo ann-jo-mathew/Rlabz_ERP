@@ -1,7 +1,7 @@
 import { DashboardLayout } from '@/core/layouts/DashboardLayout.js';
 import { useAuthStore } from '@/core/stores/auth.js';
 import { getExtraWorkspaceSections, renderExtraSectionsHTML, hasPerm } from '@/core/config/sidebarCatalog.js';
-import '../dashboard/dashboard.css';
+import './dashboard.css';
 
 export async function DeveloperLayout(contentChild, route, router) {
   // Render global layout first
@@ -55,8 +55,8 @@ export async function DeveloperLayout(contentChild, route, router) {
       </div>
       <ul>
         ${visibleItems.map(item => {
-          const isActive = (item.path === '/developer' && (currentPath === '/developer' || currentPath === '/developer/' || currentPath === '/dashboard' || currentPath === '/dashboard/')) || 
-                           (item.path !== '/developer' && (currentPath.startsWith(item.path) || currentPath.startsWith(item.path.replace('/developer', '/dashboard'))));
+          const isActive = (item.path === '/developer' && (currentPath === '/developer' || currentPath === '/developer/')) || 
+                           (item.path !== '/developer' && currentPath.startsWith(item.path));
           return `
             <li>
               <a href="${item.path}" class="${isActive ? 'active' : ''}">

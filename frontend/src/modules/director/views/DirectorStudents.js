@@ -228,8 +228,8 @@ export function DirectorStudents(route, router) {
         const studentId = row.getAttribute('data-id');
         if (studentId) {
           const isCurrentAdmin = window.location.pathname.startsWith('/admin');
-          const isDirector = window.location.pathname.startsWith('/director');
-          const base = isCurrentAdmin ? '/admin' : (isDirector ? '/director' : '/dashboard');
+          const isDeveloper = window.location.pathname.startsWith('/developer');
+          const base = isCurrentAdmin ? '/admin' : (isDeveloper ? '/developer' : '/director');
           const targetUrl = `${base}/students/${studentId}`;
           router ? router.push(targetUrl) : (window.location.href = targetUrl);
         }
@@ -243,10 +243,10 @@ export function DirectorStudents(route, router) {
         const pTitle = chip.getAttribute('data-project-title');
         if (pTitle) {
           const isCurrentAdmin = window.location.pathname.startsWith('/admin');
-          const isDirector = window.location.pathname.startsWith('/director');
+          const isDeveloper = window.location.pathname.startsWith('/developer');
           const targetUrl = isCurrentAdmin
             ? `/projects?search=${encodeURIComponent(pTitle)}`
-            : `${isDirector ? '/director' : '/dashboard'}/projects?tab=active&search=${encodeURIComponent(pTitle)}`;
+            : `${isDeveloper ? '/developer' : '/director'}/projects?tab=active&search=${encodeURIComponent(pTitle)}`;
           if (router) router.push(targetUrl);
           else window.location.href = targetUrl;
         }
@@ -259,8 +259,8 @@ export function DirectorStudents(route, router) {
         const studentId = btn.getAttribute('data-student-id');
         if (studentId) {
           const isCurrentAdmin = window.location.pathname.startsWith('/admin');
-          const isDirector = window.location.pathname.startsWith('/director');
-          const base = isCurrentAdmin ? '/admin' : (isDirector ? '/director' : '/dashboard');
+          const isDeveloper = window.location.pathname.startsWith('/developer');
+          const base = isCurrentAdmin ? '/admin' : (isDeveloper ? '/developer' : '/director');
           const targetUrl = `${base}/students/${studentId}`;
           router ? router.push(targetUrl) : (window.location.href = targetUrl);
         }
@@ -297,8 +297,8 @@ export function DirectorStudents(route, router) {
     const selectTrack = (track) => {
       currentTrackFilter = track;
       const isCurrentAdmin = window.location.pathname.startsWith('/admin');
-      const isDirector = window.location.pathname.startsWith('/director');
-      const base = isCurrentAdmin ? '/admin' : (isDirector ? '/director' : '/dashboard');
+      const isDeveloper = window.location.pathname.startsWith('/developer');
+      const base = isCurrentAdmin ? '/admin' : (isDeveloper ? '/developer' : '/director');
       const path = track === 'All' ? `${base}/students` : `${base}/students?track=${track}`;
       window.history.replaceState({}, '', path);
       render();

@@ -34,7 +34,6 @@ export function isSidebarLinkActive(href, currentPath) {
     '/',
     '/admin',
     '/coordinator',
-    '/dashboard',
     '/design',
     '/developer',
     '/director',
@@ -50,9 +49,7 @@ export function isSidebarLinkActive(href, currentPath) {
     currentPath.startsWith(`${href}/`) ||
     (href === '/projects' && (currentPath.startsWith('/projects') || currentPath.startsWith('/admin/projects'))) ||
     (href === '/student/projects' && currentPath.startsWith('/projects')) ||
-    (href === '/admin/students' && (currentPath.startsWith('/admin/students') || currentPath.startsWith('/director/students'))) ||
-    (href.startsWith('/developer/') && currentPath.startsWith(href.replace('/developer', '/dashboard'))) ||
-    (href.startsWith('/director/') && currentPath.startsWith(href.replace('/director', '/dashboard')))
+    (href === '/admin/students' && (currentPath.startsWith('/admin/students') || currentPath.startsWith('/director/students')))
   );
 }
 
@@ -168,17 +165,17 @@ const WORKSPACE_DEFINITIONS = [
     ],
   },
   {
-    key: 'dashboard',
+    key: 'director',
     label: 'Executive Overview',
     excludeForRoles: ['director', 'developer', 'design_head', 'admin'],
     entryAnyPerms: ['view-dashboard'],
     items: [
-      { title: 'Executive Overview', path: '/dashboard', icon: ICONS.dashboard, perm: 'view-dashboard' },
-      { title: 'Projects & Proposals', path: '/dashboard/projects', icon: ICONS.projects, anyPerms: ['view-projects', 'project.view_global'] },
-      { title: 'Student Track Roster', path: '/dashboard/students', icon: ICONS.users, anyPerms: ['view-dashboard', 'view-student'] },
-      { title: 'Client Requirements', path: '/dashboard/clients', icon: ICONS.reports, anyPerms: ['project.client_requirements.view', 'project.client_requirements.create'] },
-      { title: 'Finance Summary', path: '/dashboard/finance', icon: ICONS.finance, anyPerms: ['view-finance', 'view-finance-readonly'] },
-      { title: 'System Audit Log', path: '/dashboard/audit', icon: ICONS.audit, perm: 'view-audit-notifications' },
+      { title: 'Executive Overview', path: '/director', icon: ICONS.dashboard, perm: 'view-dashboard' },
+      { title: 'Projects & Proposals', path: '/director/projects', icon: ICONS.projects, anyPerms: ['view-projects', 'project.view_global'] },
+      { title: 'Student Track Roster', path: '/director/students', icon: ICONS.users, anyPerms: ['view-dashboard', 'view-student'] },
+      { title: 'Client Requirements', path: '/director/clients', icon: ICONS.reports, anyPerms: ['project.client_requirements.view', 'project.client_requirements.create'] },
+      { title: 'Finance Summary', path: '/director/finance', icon: ICONS.finance, anyPerms: ['view-finance', 'view-finance-readonly'] },
+      { title: 'System Audit Log', path: '/director/audit', icon: ICONS.audit, perm: 'view-audit-notifications' },
     ],
   },
   {

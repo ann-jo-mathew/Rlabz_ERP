@@ -168,7 +168,7 @@ class SslStatusController extends Controller
         }
 
         foreach ($coordinatorIds as $userId) {
-            \Modules\Dashboard\Models\Notification::updateOrCreate(
+            \Modules\Director\Models\Notification::updateOrCreate(
                 [
                     'user_id' => $userId,
                     'type' => $type,

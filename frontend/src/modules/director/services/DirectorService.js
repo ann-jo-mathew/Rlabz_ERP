@@ -68,7 +68,6 @@ function saveState(data) {
 }
 
 const API_BASE = `${ROOT_API_BASE}/director`;
-const FALLBACK_API_BASE = `${ROOT_API_BASE}/dashboard`;
 
 async function getAuthHeadersAsync(forceRefresh = false) {
   let token = localStorage.getItem('token') || localStorage.getItem('access_token');

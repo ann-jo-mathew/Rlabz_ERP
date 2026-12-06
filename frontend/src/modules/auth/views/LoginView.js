@@ -80,7 +80,7 @@ export function LoginView(route, router) {
     const success = await authStore.login(email, password);
 
     if (success) {
-      const targetRoute = authStore.user?.defaultRoute || '/dashboard';
+      const targetRoute = authStore.user?.defaultRoute || '/director';
       router.push(targetRoute);
     } else {
       errorBox.textContent = 'Invalid email or password.';

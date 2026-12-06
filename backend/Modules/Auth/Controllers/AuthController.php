@@ -165,7 +165,7 @@ class AuthController extends Controller
 
         // Map granular permissions to modules
         $permModuleMap = [
-            'view-dashboard' => ['dashboard', 'director', 'developer'],
+            'view-dashboard' => ['director', 'developer'],
             'view-coordinator' => ['coordinator'],
             'view-faculty' => ['faculty'],
             'view-student' => ['student'],
@@ -226,10 +226,9 @@ class AuthController extends Controller
         ];
         $expectedModule = $roleToModuleMap[$role] ?? null;
 
-        if ($expectedModule && !in_array($expectedModule, $derivedModules) && !in_array('dashboard', $derivedModules)) {
+        if ($expectedModule && !in_array($expectedModule, $derivedModules)) {
             // Find the first module they DO have access to
             $modulePathMap = [
-                'dashboard' => '/dashboard',
                 'director' => '/director',
                 'developer' => '/developer',
                 'coordinator' => '/coordinator',
@@ -454,7 +453,7 @@ class AuthController extends Controller
 
         // Include fresh derived modules
         $permModuleMap = [
-            'view-dashboard' => ['dashboard', 'director', 'developer'],
+            'view-dashboard' => ['director', 'developer'],
             'view-coordinator' => ['coordinator'],
             'view-faculty' => ['faculty'],
             'view-student' => ['student'],
@@ -519,9 +518,8 @@ class AuthController extends Controller
         ];
         $defaultRoute = $defaultRoutes[$user->role] ?? '/student';
         $expectedModule = $roleToModuleMap[$user->role] ?? null;
-        if ($expectedModule && !in_array($expectedModule, $userArray['modules']) && !in_array('dashboard', $userArray['modules'])) {
+        if ($expectedModule && !in_array($expectedModule, $userArray['modules'])) {
             $modulePathMap = [
-                'dashboard' => '/dashboard',
                 'director' => '/director',
                 'developer' => '/developer',
                 'coordinator' => '/coordinator',

@@ -44,13 +44,14 @@ export async function DirectorLayout(contentChild, route, router) {
     const iconFinance = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"></line><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>`;
     const iconAudit = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>`;
 
+    const basePath = authStore.role === 'developer' ? '/developer' : '/director';
     const navItems = [
-      { title: authStore.role === 'developer' ? 'Developer Overview' : 'Director Overview', path: '/dashboard', icon: iconOverview, perm: 'view-dashboard' },
-      { title: 'Projects & Proposals', path: '/dashboard/projects', icon: iconProjects, anyPerms: ['view-projects', 'project.view_global'] },
-      { title: 'Student Track Roster', path: '/dashboard/students', icon: iconStudents, anyPerms: ['view-dashboard', 'view-student'] },
-      { title: 'Client Requirements', path: '/dashboard/clients', icon: iconClients, anyPerms: ['project.client_requirements.view', 'project.client_requirements.create'] },
-      { title: 'Finance Oversight', path: '/dashboard/finance', icon: iconFinance, anyPerms: ['view-finance', 'view-finance-readonly'] },
-      { title: 'System Audit Log', path: '/dashboard/audit', icon: iconAudit, perm: 'view-audit-notifications' }
+      { title: authStore.role === 'developer' ? 'Developer Overview' : 'Director Overview', path: basePath, icon: iconOverview, perm: 'view-dashboard' },
+      { title: 'Projects & Proposals', path: `${basePath}/projects`, icon: iconProjects, anyPerms: ['view-projects', 'project.view_global'] },
+      { title: 'Student Track Roster', path: `${basePath}/students`, icon: iconStudents, anyPerms: ['view-dashboard', 'view-student'] },
+      { title: 'Client Requirements', path: `${basePath}/clients`, icon: iconClients, anyPerms: ['project.client_requirements.view', 'project.client_requirements.create'] },
+      { title: 'Finance Oversight', path: `${basePath}/finance`, icon: iconFinance, anyPerms: ['view-finance', 'view-finance-readonly'] },
+      { title: 'System Audit Log', path: `${basePath}/audit`, icon: iconAudit, perm: 'view-audit-notifications' }
     ];
 
     const userPerms = authStore.permissions || [];

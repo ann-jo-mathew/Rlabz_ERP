@@ -60,15 +60,6 @@ export const modules = [
     allowedRoles: ['developer'],
     requiredAnyPermissions: ['view-dashboard'],
   },
-  {
-    name: 'dashboard',
-    path: '/dashboard',
-    loadRoutes: () => import('@/modules/dashboard/routes.js'),
-    sidebar: false,
-    title: 'Executive Dashboard',
-    icon: 'IconDashboard',
-    requiredAnyPermissions: ['view-dashboard'],
-  },
 
 {
   name: 'coordinator',

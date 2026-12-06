@@ -6,7 +6,7 @@ use Modules\Finance\Models\ProjectFinance;
 use Modules\Finance\Models\Invoice;
 use Modules\Finance\Models\StudentPayment;
 use Modules\Finance\Models\HostingCharge;
-use Modules\Dashboard\Models\Notification;
+use Modules\Director\Models\Notification;
 use Modules\Project\Models\Project;
 use Modules\Project\Models\Task;
 use Carbon\Carbon;

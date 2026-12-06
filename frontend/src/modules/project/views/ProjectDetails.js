@@ -682,7 +682,7 @@ export async function ProjectDetails(route, router) {
       const pathParts = route.path.split('/').filter(Boolean);
       pathParts.pop(); 
       const basePath = '/' + pathParts.join('/');
-      router.push(basePath || (authStore.role === 'student' ? '/student/projects' : (authStore.role === 'faculty' ? '/faculty/projects' : '/dashboard/projects')));
+      router.push(basePath || (authStore.role === 'student' ? '/student/projects' : (authStore.role === 'faculty' ? '/faculty/projects' : (authStore.role === 'developer' ? '/developer/projects' : '/director/projects'))));
     });
   }
 

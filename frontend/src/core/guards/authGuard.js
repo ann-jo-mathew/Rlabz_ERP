@@ -2,7 +2,6 @@ import { useAuthStore } from '../stores/auth.js';
 import { modules } from '../../module-manifest.js';
 
 const MODULE_PATH_MAP = {
-  dashboard: '/dashboard',
   director: '/director',
   developer: '/developer',
   coordinator: '/coordinator',

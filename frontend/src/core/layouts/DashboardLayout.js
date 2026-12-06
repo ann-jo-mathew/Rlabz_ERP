@@ -883,7 +883,8 @@ export async function DashboardLayout(contentChild, route, router) {
   // (same roleâ†’route mapping AuthController::respondWithToken() already
   // sends down as `user.defaultRoute`), never a generic/other-role page.
   const ROLE_HOME_ROUTES = {
-    director: '/dashboard',
+    director: '/director',
+    developer: '/developer',
     coordinator: '/coordinator',
     finance: '/finance',
     faculty: '/faculty',

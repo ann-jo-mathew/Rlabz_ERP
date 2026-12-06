@@ -97,7 +97,7 @@ export async function ProjectCreate(route, router) {
   if (backBtn) {
     backBtn.addEventListener('click', () => {
       const basePath = route.path.replace(/\/create$/, '');
-      router.push(basePath || '/dashboard/projects');
+      router.push(basePath || (useAuthStore().role === 'developer' ? '/developer/projects' : '/director/projects'));
     });
   }
 
@@ -142,7 +142,7 @@ export async function ProjectCreate(route, router) {
       const data = await response.json();
       if (data.status === 'success' || response.ok) {
         const basePath = route.path.replace(/\/create$/, '');
-        router.push(basePath || '/dashboard/projects');
+        router.push(basePath || (authStore.role === 'developer' ? '/developer/projects' : '/director/projects'));
       } else {
         errorSpan.textContent = data.message || data.error || 'Failed to create project.';
         btnSubmit.disabled = false;
