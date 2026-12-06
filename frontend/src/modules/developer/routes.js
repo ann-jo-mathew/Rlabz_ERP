@@ -11,7 +11,7 @@ const developerChildren = [
     path: 'projects',
     name: 'developer-dashboard-projects',
     title: 'DEVELOPER DASHBOARD',
-    component: () => import('./views/DeveloperProjects.js')
+    component: () => import('@/modules/project/views/ProjectDashboard.js')
   },
   {
     path: 'projects/create',

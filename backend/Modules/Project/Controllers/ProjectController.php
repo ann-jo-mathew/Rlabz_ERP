@@ -230,6 +230,53 @@ class ProjectController extends Controller
 
             $project->client_email = $project->contact_email ?? $project->client_email ?? null;
             $project->client_phone = $project->contact_phone ?? $project->client_phone ?? null;
+
+            // Compute task-based progress consistently across oversight and detail views
+            $statusLower = strtolower((string) ($project->status ?? ''));
+            if (in_array($statusLower, ['closed', 'completed'], true)) {
+                $progress = 100;
+            } else {
+                $allTasks = collect($project->modules ?? [])->flatMap(fn($m) => $m->tasks ?? []);
+                $totalTasks = $allTasks->count();
+                if ($totalTasks > 0) {
+                    $completedTasks = $allTasks->filter(fn($t) => in_array(strtolower((string) ($t->status ?? '')), ['completed', 'done'], true))->count();
+                    $progress = (int) round(($completedTasks / $totalTasks) * 100);
+                } else {
+                    $progress = 0;
+                }
+            }
+            $project->setAttribute('progress', $progress);
+            $project->setAttribute('spent', (float) ($project->spent ?? 0));
+        }
+    }
+
+    private function logAudit(Request $request, string $action, string $description): void
+    {
+        if (!Schema::hasTable('audit_logs')) {
+            return;
+        }
+
+        $logData = [
+            'action' => $action,
+            'description' => $description,
+            'created_at' => now(),
+        ];
+
+        $canInsert = true;
+        if (Schema::hasColumn('audit_logs', 'user_id')) {
+            $currentUserId = $this->getUserId($request);
+            $canInsert = $currentUserId && DB::table('users')->where('id', $currentUserId)->exists();
+            if ($canInsert) {
+                $logData['user_id'] = $currentUserId;
+            }
+        }
+
+        if ($canInsert) {
+            try {
+                DB::table('audit_logs')->insert($logData);
+            } catch (\Throwable $e) {
+                // Best-effort audit logging
+            }
         }
     }
 
@@ -304,6 +351,206 @@ class ProjectController extends Controller
         $this->enrichProjectsPayload([$project], $user);
 
         return response()->json(['status' => 'success', 'data' => $project]);
+    }
+
+    public function getFaculties(Request $request)
+    {
+        $user = $request->input('auth_user') ?? [];
+        $role = $user['role'] ?? '';
+        $permissions = $user['permissions'] ?? [];
+
+        if (
+            !in_array($role, ['director', 'developer', 'coordinator', 'admin', 'finance', 'design_head'], true) &&
+            !in_array('project.view_global', $permissions, true) &&
+            !in_array('project.assign_faculty', $permissions, true)
+        ) {
+            return response()->json(['error' => 'Forbidden'], 403);
+        }
+
+        $hasProjects = Schema::hasTable('projects');
+        $hasProfiles = Schema::hasTable('faculty_profiles');
+
+        $query = DB::table('users')->where('users.role', 'faculty');
+        if ($hasProfiles) {
+            $query->leftJoin('faculty_profiles', 'users.id', '=', 'faculty_profiles.faculty_id')
+                ->select(
+                    'users.id',
+                    'users.name',
+                    'users.email',
+                    'users.role',
+                    DB::raw('COALESCE(faculty_profiles.department, "Computer Applications") as department'),
+                    DB::raw('COALESCE(faculty_profiles.designation, "Faculty Member") as designation')
+                );
+        } else {
+            $query->select(
+                'users.id',
+                'users.name',
+                'users.email',
+                'users.role',
+                DB::raw('"Computer Applications" as department'),
+                DB::raw('"Faculty Member" as designation')
+            );
+        }
+
+        $faculties = $query->get()->map(function ($f) use ($hasProjects) {
+            $activeProjects = [];
+            if ($hasProjects) {
+                $queryProj = DB::table('projects')
+                    ->where(function ($q) use ($f) {
+                        if (Schema::hasColumn('projects', 'faculty_id')) {
+                            $q->where('faculty_id', $f->id);
+                        }
+                        if (Schema::hasTable('project_faculty')) {
+                            $q->orWhereIn('id', function ($sub) use ($f) {
+                                $sub->select('project_id')->from('project_faculty')->where('faculty_id', $f->id);
+                            });
+                        }
+                    })
+                    ->whereIn('status', ['in_progress', 'accepted', 'active'])
+                    ->select('id', 'title', 'status', 'project_type')
+                    ->distinct();
+
+                $activeProjects = $queryProj->get()
+                    ->map(fn($p) => [
+                        'id' => $p->id,
+                        'title' => $p->title,
+                        'status' => $p->status,
+                        'type' => $p->project_type ?? 'Web Application',
+                    ])
+                    ->toArray();
+            }
+
+            return [
+                'id' => (string) $f->id,
+                'name' => $f->name,
+                'email' => $f->email,
+                'role' => $f->role,
+                'department' => $f->department,
+                'designation' => $f->designation,
+                'active_projects_count' => count($activeProjects),
+                'active_projects' => $activeProjects,
+            ];
+        });
+
+        return response()->json([
+            'status' => 'success',
+            'data' => $faculties,
+        ]);
+    }
+
+    public function updateProposalStatus(Request $request, $id)
+    {
+        $user = $request->input('auth_user') ?? [];
+        $role = $user['role'] ?? '';
+
+        if ($role !== 'developer') {
+            return response()->json(['error' => 'Forbidden: only Developer can accept or reject a proposal'], 403);
+        }
+
+        $request->validate([
+            'status' => 'required|in:accepted,rejected',
+            'faculty_id' => 'nullable|integer|exists:users,id',
+            'notes' => 'nullable|string',
+        ]);
+
+        $project = Project::find($id);
+        if (!$project) {
+            return response()->json(['error' => 'Proposal not found'], 404);
+        }
+
+        if ($project->status !== 'proposed') {
+            return response()->json([
+                'error' => "Only a 'proposed' project can be accepted or rejected (current status: {$project->status})",
+            ], 422);
+        }
+
+        $newStatus = $request->status === 'accepted' ? 'accepted' : 'rejected';
+
+        if ($newStatus === 'accepted' && $request->filled('faculty_id')) {
+            $faculty = DB::table('users')->where('id', $request->faculty_id)->first();
+            if (!$faculty || !in_array($faculty->role ?? '', ['faculty', 'director', 'coordinator'], true)) {
+                return response()->json(['error' => 'Selected user is not eligible for faculty assignment'], 422);
+            }
+        }
+
+        DB::table('projects')->where('id', $id)->update([
+            'status' => $newStatus,
+            'updated_at' => now(),
+        ]);
+
+        if ($newStatus === 'accepted' && $request->filled('faculty_id')) {
+            if (Schema::hasColumn('projects', 'faculty_id')) {
+                DB::table('projects')->where('id', $id)->update(['faculty_id' => $request->faculty_id]);
+            }
+            if (Schema::hasTable('project_faculty')) {
+                DB::table('project_faculty')->where('project_id', $id)->delete();
+                DB::table('project_faculty')->insert([
+                    'project_id' => $id,
+                    'faculty_id' => $request->faculty_id,
+                    'assigned_date' => now()->toDateString(),
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
+        }
+
+        $this->logAudit(
+            $request,
+            $newStatus === 'accepted' ? 'Proposal Accepted' : 'Proposal Rejected',
+            "Proposal \"{$project->title}\" (ID: {$id}) {$newStatus}." . ($request->notes ? " Note: {$request->notes}" : '')
+        );
+
+        return response()->json([
+            'status' => 'success',
+            'message' => "Proposal {$id} status updated to {$newStatus}.",
+            'data' => [
+                'proposal_id' => $id,
+                'status' => $newStatus,
+                'assigned_faculty' => $request->faculty_id,
+                'notes' => $request->notes,
+            ],
+        ]);
+    }
+
+    public function startProject(Request $request, $id)
+    {
+        $user = $request->input('auth_user') ?? [];
+        $role = $user['role'] ?? '';
+
+        if (!in_array($role, ['developer', 'coordinator'], true)) {
+            return response()->json(['error' => 'Forbidden: only Developer or Coordinator can start a project'], 403);
+        }
+
+        $project = Project::find($id);
+        if (!$project) {
+            return response()->json(['error' => 'Project not found'], 404);
+        }
+
+        if ($project->status !== 'accepted') {
+            return response()->json([
+                'error' => "Only an 'accepted' project can be started (current status: {$project->status})",
+            ], 422);
+        }
+
+        DB::table('projects')->where('id', $id)->update([
+            'status' => 'in_progress',
+            'updated_at' => now(),
+        ]);
+
+        $this->logAudit(
+            $request,
+            'Project Started',
+            "Project \"{$project->title}\" (ID: {$id}) started — status changed to in_progress."
+        );
+
+        return response()->json([
+            'status' => 'success',
+            'message' => "Project {$id} started.",
+            'data' => [
+                'project_id' => $id,
+                'status' => 'in_progress',
+            ],
+        ]);
     }
 
     public function store(Request $request)

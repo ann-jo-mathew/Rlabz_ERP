@@ -10,7 +10,10 @@ use Modules\Auth\Middleware\JwtMiddleware;
 Route::group(['prefix' => 'projects', 'middleware' => [JwtMiddleware::class]], function () {
     Route::get('/', [ProjectController::class, 'index']);
     Route::post('/', [ProjectController::class, 'store']);
+    Route::get('/faculties', [ProjectController::class, 'getFaculties']);
     Route::get('/{id}', [ProjectController::class, 'show']);
+    Route::post('/{id}/proposal-status', [ProjectController::class, 'updateProposalStatus']);
+    Route::post('/{id}/start', [ProjectController::class, 'startProject']);
     Route::get('/{id}/github', [ProjectController::class, 'getGithubRepo']);
     Route::post('/{id}/github/verify', [ProjectController::class, 'verifyGithubRepo']);
     Route::get('/{id}/work-logs', [ProjectController::class, 'getWorkLogs']);

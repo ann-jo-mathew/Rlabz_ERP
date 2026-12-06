@@ -13,7 +13,7 @@ const directorChildren = [
     name: 'director-dashboard-projects',
     title: 'DIRECTOR DASHBOARD',
     meta: { requiredAnyPermissions: ['view-projects', 'project.view_global', 'project.view_assigned'] },
-    component: () => import('./views/DirectorProjects.js')
+    component: () => import('@/modules/project/views/ProjectDashboard.js')
   },
   {
     path: 'projects/create',

@@ -24,14 +24,19 @@ export async function ProjectDetails(route, router) {
   const canUpdateOwnTaskStatus = isStudent && permissions.includes('project.task.update');
   const canCreateTask = (permissions.includes('project.task.create') || role === 'faculty' || role === 'coordinator' || role === 'developer') && role !== 'director' && role !== 'admin';
   const canCreateModule = (permissions.includes('project.module.create') || role === 'faculty' || role === 'coordinator' || role === 'developer') && role !== 'director' && role !== 'admin';
+  const canReviewProposal = role === 'developer';
+  const canStartProject = role === 'developer' || role === 'coordinator';
+  const canCloseProject = (permissions.includes('project.close') || role === 'developer') && role !== 'director';
+  const canAssignFacultyForm = (permissions.includes('project.assign_faculty') || role === 'developer') && role !== 'director';
+  const canAssignStudentsForm = (permissions.includes('project.assign_students') || role === 'developer') && role !== 'director';
   
   container.innerHTML = `
-    <div class="page-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+    <div class="page-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.75rem;">
       <div>
         <h1 id="project-title" style="font-size: 2rem; margin-bottom: 0.5rem;">Loading Project...</h1>
         <p style="color: var(--text-muted);">View detailed project information and manage assignments.</p>
       </div>
-      <div style="display: flex; align-items: center; gap: 0.75rem;">
+      <div style="display: flex; align-items: center; gap: 0.65rem; flex-wrap: wrap;">
         <a id="btn-project-drive-link" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-outline shadow-hover" style="display: none; align-items: center; gap: 0.45rem; border-color: #2563eb; color: #2563eb; font-weight: 600; padding: 0.45rem 0.95rem; text-decoration: none; border-radius: 8px;">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
@@ -40,7 +45,9 @@ export async function ProjectDetails(route, router) {
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
         </a>
         ${canExportDossier ? '<button type="button" id="btn-download-project-dossier" class="btn btn-sm btn-outline shadow-hover" style="display: none; align-items: center; gap: 0.4rem; font-weight: 600;"><span>Download Dossier (PDF)</span></button>' : ''}
-        ${permissions.includes('project.close') && role !== 'director' ? '<button class="btn btn-warning shadow-hover" id="btn-close-project" style="display:none;"><i class="fa fa-times-circle" style="margin-right: 0.5rem;"></i>Close Project</button>' : ''}
+        ${canReviewProposal ? '<button type="button" class="btn btn-primary shadow-hover" id="btn-accept-proposal" style="display:none;">Accept Proposal</button><button type="button" class="btn btn-outline shadow-hover" id="btn-reject-proposal" style="display:none; border-color:#dc2626; color:#dc2626;">Reject Proposal</button>' : ''}
+        ${canStartProject ? '<button type="button" class="btn btn-primary shadow-hover" id="btn-start-project" style="display:none;">Start Project</button>' : ''}
+        ${canCloseProject ? '<button class="btn btn-warning shadow-hover" id="btn-close-project" style="display:none;"><i class="fa fa-times-circle" style="margin-right: 0.5rem;"></i>Close Project</button>' : ''}
         <button id="btn-back" class="btn-back-nav" title="Return to Projects">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
             <line x1="19" y1="12" x2="5" y2="12"></line>
@@ -383,7 +390,7 @@ export async function ProjectDetails(route, router) {
       <!-- ASSIGNMENTS TAB -->
       <div id="tab-assignments" class="tab-content" style="display: none;">
         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.5rem;">
-          ${permissions.includes('project.assign_faculty') && role !== 'director' ? `
+          ${canAssignFacultyForm ? `
           <div class="card-panel">
             <h3 style="margin-bottom: 1.25rem; font-size: 1.2rem;">Assign Faculty</h3>
             <form id="form-assign-faculty" style="display: flex; flex-direction: column; gap: 1rem;">
@@ -398,7 +405,7 @@ export async function ProjectDetails(route, router) {
           </div>
           ` : ''}
           
-          ${permissions.includes('project.assign_students') ? `
+          ${canAssignStudentsForm ? `
           <div class="card-panel">
             <h3 style="margin-bottom: 1.25rem; font-size: 1.2rem;">Assign Student</h3>
             <form id="form-assign-student" style="display: flex; flex-direction: column; gap: 1rem;">
@@ -1497,15 +1504,49 @@ export async function ProjectDetails(route, router) {
           }
         }
 
+        const btnAccept = container.querySelector('#btn-accept-proposal');
+        const btnReject = container.querySelector('#btn-reject-proposal');
+        if (btnAccept && btnReject) {
+          if ((p.status || '').toLowerCase() === 'proposed') {
+            btnAccept.style.display = 'inline-block';
+            btnReject.style.display = 'inline-block';
+            btnAccept.onclick = async () => {
+              const notes = prompt('Optional acceptance notes (leave blank to proceed):') || '';
+              await updateProposalStatus(projectId, 'accepted', notes);
+            };
+            btnReject.onclick = async () => {
+              const notes = prompt('Optional rejection notes:') || '';
+              await updateProposalStatus(projectId, 'rejected', notes);
+            };
+          } else {
+            btnAccept.style.display = 'none';
+            btnReject.style.display = 'none';
+          }
+        }
+
+        const btnStart = container.querySelector('#btn-start-project');
+        if (btnStart) {
+          if ((p.status || '').toLowerCase() === 'accepted') {
+            btnStart.style.display = 'inline-block';
+            btnStart.onclick = async () => {
+              await startAcceptedProject(projectId);
+            };
+          } else {
+            btnStart.style.display = 'none';
+          }
+        }
+
         const btnClose = container.querySelector('#btn-close-project');
         if (btnClose) {
-          if (p.status !== 'completed') {
+          if (p.status !== 'completed' && p.status !== 'rejected') {
             btnClose.style.display = 'inline-block';
-            btnClose.addEventListener('click', async () => {
+            btnClose.onclick = async () => {
               if (confirm('Are you sure you want to close this project?')) {
                 await closeProject();
               }
-            });
+            };
+          } else {
+            btnClose.style.display = 'none';
           }
         }
       } else {
@@ -1514,6 +1555,50 @@ export async function ProjectDetails(route, router) {
     } catch (err) {
       console.error(err);
       container.querySelector('#project-title').textContent = 'Error Loading Project';
+    }
+  };
+
+  const updateProposalStatus = async (id, nextStatus, notes = '') => {
+    try {
+      const token = localStorage.getItem('token');
+      const response = await fetch(`${API_BASE}/projects/${id}/proposal-status`, {
+        method: 'POST',
+        headers: {
+          'Authorization': 'Bearer ' + token,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ status: nextStatus, notes })
+      });
+      const body = await response.json().catch(() => ({}));
+      if (response.ok) {
+        showFacultySuccessPopup('Proposal Updated', `Proposal ${nextStatus} successfully.`);
+        await loadProject();
+      } else {
+        alert(body.error || body.message || 'Failed to update proposal status');
+      }
+    } catch (err) {
+      console.error(err);
+      alert('Error communicating with server');
+    }
+  };
+
+  const startAcceptedProject = async (id) => {
+    try {
+      const token = localStorage.getItem('token');
+      const response = await fetch(`${API_BASE}/projects/${id}/start`, {
+        method: 'POST',
+        headers: { 'Authorization': 'Bearer ' + token }
+      });
+      const body = await response.json().catch(() => ({}));
+      if (response.ok) {
+        showFacultySuccessPopup('Project Started', 'Project status changed to In Progress.');
+        await loadProject();
+      } else {
+        alert(body.error || body.message || 'Failed to start project');
+      }
+    } catch (err) {
+      console.error(err);
+      alert('Error communicating with server');
     }
   };
 
