@@ -18,11 +18,14 @@ export async function ProjectDashboard(route, router) {
   const isStudentView = role === 'student';
   const isDirector = role === 'director';
   const isDeveloper = role === 'developer';
+  const isCoordinator = role === 'coordinator';
   const canReviewProposals = isDeveloper;
-  const canStartProjects = isDeveloper || role === 'coordinator';
-  const canAssignFaculty = !isDirector && (isDeveloper || permissions.includes('project.assign_faculty'));
-  const canCreateProject = !isDirector && (isDeveloper || permissions.includes('project.create'));
-  const showOversightTabs = role !== 'faculty';
+  const canStartProjects = isDeveloper || isCoordinator;
+  const canAssignFaculty = !isDirector && (isDeveloper || (!isCoordinator && permissions.includes('project.assign_faculty')));
+  const canCreateProject = !isDirector && (isDeveloper || isCoordinator || permissions.includes('project.create'));
+  const showOversightTabs = role !== 'faculty' && !isCoordinator;
+  const showFilterSortControls = role !== 'faculty';
+  const showCoordinatorKpis = isCoordinator;
 
   const canViewHistory = isStudentView && (
     permissions.includes('project.history.view') ||
@@ -38,6 +41,8 @@ export async function ProjectDashboard(route, router) {
   let allProjects = [];
   let facultiesList = [];
   let searchQuery = (route && route.query && route.query.search) || urlParams.get('search') || '';
+  let statusFilter = 'all';
+  let sortBy = isCoordinator ? 'priority' : 'default';
 
   // Student-specific switcher & filter state
   let viewMode = 'active'; // 'active' | 'history'
@@ -97,14 +102,17 @@ export async function ProjectDashboard(route, router) {
       : (isDirector ? 'Project Oversight & Proposal Reviews' : (isDeveloper ? 'Projects & Proposal Reviews' : 'Project Management'));
     const pageSubtitle = role === 'faculty'
       ? 'Projects assigned to your academic mentorship and supervision.'
-      : (isDirector
-        ? 'Review project proposals, monitor active project progress, and inspect faculty & student assignments.'
-        : 'Review project proposals, accept or reject submissions, start accepted projects, and manage faculty leads.');
+      : (isCoordinator
+        ? 'Manage project intake, track progress, start accepted projects, and coordinate student assignments.'
+        : (isDirector
+          ? 'Review project proposals, monitor active project progress, and inspect faculty & student assignments.'
+          : 'Review project proposals, accept or reject submissions, start accepted projects, and manage faculty leads.'));
 
     const syncUrl = () => {
-      if (!showOversightTabs) return;
+      if (!showFilterSortControls) return;
       const url = new URL(window.location);
-      url.searchParams.set('tab', currentTab);
+      if (showOversightTabs) url.searchParams.set('tab', currentTab);
+      else url.searchParams.delete('tab');
       if (searchQuery) url.searchParams.set('search', searchQuery);
       else url.searchParams.delete('search');
       window.history.replaceState({}, '', url.toString());
@@ -278,10 +286,24 @@ export async function ProjectDashboard(route, router) {
       `;
     }
 
+    const getModalHost = () => {
+      let host = document.getElementById('proj-viewport-modal-host');
+      if (!host) {
+        host = document.createElement('div');
+        host.id = 'proj-viewport-modal-host';
+        document.body.appendChild(host);
+      }
+      return host;
+    };
+    const clearModalHost = () => {
+      const host = document.getElementById('proj-viewport-modal-host');
+      if (host) host.innerHTML = '';
+    };
+    clearModalHost();
+
     async function showProposalModal(proposal) {
       const faculties = await loadFaculties();
-      const modalHost = container.querySelector('#project-modal-container');
-      if (!modalHost) return;
+      const modalHost = getModalHost();
       const defaultFacId = getPrimaryFacultyId(proposal) || (faculties[0] ? faculties[0].id : '');
       const readOnly = !canReviewProposals;
       const driveLink = proposal.drive_link || proposal.driveLink;
@@ -376,8 +398,7 @@ export async function ProjectDashboard(route, router) {
 
     async function showFacultyModal(project) {
       const faculties = await loadFaculties();
-      const modalHost = container.querySelector('#project-modal-container');
-      if (!modalHost) return;
+      const modalHost = getModalHost();
       const defaultFacId = getPrimaryFacultyId(project) || (faculties[0] ? faculties[0].id : '');
 
       modalHost.innerHTML = `
@@ -463,6 +484,155 @@ export async function ProjectDashboard(route, router) {
       }
     }
 
+    async function showCoordinatorCreateModal() {
+      const modalHost = getModalHost();
+
+      modalHost.innerHTML = `
+        <div class="proj-modal-overlay">
+          <div class="proj-modal" style="max-width:680px;">
+            <div class="proj-modal-header">
+              <h3>Add New Project Proposal</h3>
+              <button type="button" class="btn btn-sm btn-outline btn-close-modal">✕</button>
+            </div>
+            <form id="coord-create-project-form">
+              <div class="proj-modal-body" style="max-height:70vh; overflow-y:auto;">
+                <div style="display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:0.85rem;">
+                  <div style="grid-column:span 2;">
+                    <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:0.3rem;">Project Title <span style="color:#dc2626;">*</span></label>
+                    <input type="text" name="title" class="premium-input" placeholder="e.g. Smart Campus Portal" required />
+                  </div>
+                  <div>
+                    <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:0.3rem;">Source <span style="color:#dc2626;">*</span></label>
+                    <select name="source_type" id="coord-source-type" class="premium-input" required>
+                      <option value="">Select source</option>
+                      <option value="client">Client</option>
+                      <option value="inhouse">In-house</option>
+                      <option value="research">Research</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:0.3rem;">Brought By</label>
+                    <select name="brought_by" id="coord-brought-by" class="premium-input">
+                      <option value="">Select source first</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:0.3rem;">Client / Partner Name <span style="color:#dc2626;">*</span></label>
+                    <input type="text" name="client_name" class="premium-input" placeholder="Organization or stakeholder" required />
+                  </div>
+                  <div>
+                    <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:0.3rem;">Project Type</label>
+                    <input type="text" name="project_type" class="premium-input" placeholder="e.g. Web Application, Research" />
+                  </div>
+                  <div>
+                    <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:0.3rem;">Contact Email</label>
+                    <input type="email" name="contact_email" class="premium-input" placeholder="client@example.com" />
+                  </div>
+                  <div>
+                    <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:0.3rem;">Contact Phone</label>
+                    <input type="text" name="contact_phone" class="premium-input" placeholder="+91 ..." />
+                  </div>
+                  <div>
+                    <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:0.3rem;">Expected Timeline</label>
+                    <input type="date" name="expected_timeline" class="premium-input" />
+                  </div>
+                  <div>
+                    <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:0.3rem;">Budget (₹)</label>
+                    <input type="number" name="budget" step="0.01" min="0" class="premium-input" placeholder="0.00" />
+                  </div>
+                  <div>
+                    <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:0.3rem;">Priority</label>
+                    <select name="priority" class="premium-input">
+                      <option value="normal" selected>Normal</option>
+                      <option value="urgent">Urgent</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:0.3rem;">Drive Link</label>
+                    <input type="url" name="drive_link" class="premium-input" placeholder="https://drive.google.com/..." />
+                  </div>
+                  <div style="grid-column:span 2;">
+                    <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:0.3rem;">Requirements</label>
+                    <textarea name="requirements" rows="3" class="premium-input" placeholder="Key project requirements and client expectations..."></textarea>
+                  </div>
+                  <div style="grid-column:span 2;">
+                    <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:0.3rem;">Deliverables</label>
+                    <textarea name="deliverables" rows="2" class="premium-input" placeholder="Expected final deliverables..."></textarea>
+                  </div>
+                </div>
+                <p style="margin:0.75rem 0 0; font-size:0.78rem; color:var(--text-muted);">
+                  Proposals created by Coordinator start in <strong>Proposed</strong> status for review.
+                </p>
+              </div>
+              <div class="proj-modal-footer">
+                <button type="button" class="btn btn-sm btn-outline btn-close-modal">Cancel</button>
+                <button type="submit" class="btn btn-sm btn-primary" id="coord-submit-create-btn">Create Proposal</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      `;
+
+      modalHost.querySelectorAll('.btn-close-modal').forEach(b => b.addEventListener('click', () => { modalHost.innerHTML = ''; }));
+
+      const sourceSel = modalHost.querySelector('#coord-source-type');
+      const broughtSel = modalHost.querySelector('#coord-brought-by');
+      sourceSel?.addEventListener('change', () => {
+        const val = sourceSel.value;
+        const opts = val === 'client'
+          ? ['Client', 'Coordinator', 'Director', 'Alumni', 'Faculty', 'Management']
+          : (val ? ['Internal', 'Faculty', 'Coordinator', 'Director', 'Student'] : []);
+        if (broughtSel) {
+          broughtSel.innerHTML = opts.length
+            ? `<option value="">Select brought by</option>${opts.map(o => `<option value="${escapeHtml(o)}">${escapeHtml(o)}</option>`).join('')}`
+            : '<option value="">Select source first</option>';
+        }
+      });
+
+      const form = modalHost.querySelector('#coord-create-project-form');
+      form?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const submitBtn = modalHost.querySelector('#coord-submit-create-btn');
+        if (submitBtn) {
+          submitBtn.disabled = true;
+          submitBtn.textContent = 'Creating...';
+        }
+        try {
+          const fd = new FormData(form);
+          const payload = {};
+          for (const [k, v] of fd.entries()) {
+            const trimmed = typeof v === 'string' ? v.trim() : v;
+            if (trimmed !== '') payload[k] = trimmed;
+          }
+          payload.status = 'proposed';
+
+          const token = localStorage.getItem('token');
+          const res = await fetch(`${API_BASE}/projects`, {
+            method: 'POST',
+            headers: {
+              Authorization: 'Bearer ' + token,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(payload),
+          });
+          const body = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(body.error || body.message || 'Failed to create project');
+          }
+          modalHost.innerHTML = '';
+          Swal.fire({ icon: 'success', title: 'Proposal Created', timer: 1600, showConfirmButton: false });
+          await reloadProjects();
+        } catch (err) {
+          Swal.fire('Error', err.message || 'Failed to create project', 'error');
+        } finally {
+          if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = 'Create Proposal';
+          }
+        }
+      });
+    }
+
     container.innerHTML = `
       <div class="page-header" style="display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.25rem;">
         <div>
@@ -470,7 +640,7 @@ export async function ProjectDashboard(route, router) {
           <p>${pageSubtitle}</p>
         </div>
         <div style="display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;">
-          <div style="position: relative; width: 260px; max-width: 100%;">
+          <div style="position: relative; width: 240px; max-width: 100%;">
             <input
               type="text"
               id="input-search-projects"
@@ -480,14 +650,29 @@ export async function ProjectDashboard(route, router) {
             />
             ${searchQuery ? `<button type="button" id="btn-clear-search-projects" style="position:absolute; right:10px; top:50%; transform:translateY(-50%); background:none; border:none; cursor:pointer; color:#9ca3af; font-size:13px;" title="Clear search">✕</button>` : ''}
           </div>
-          ${showOversightTabs ? `<div id="oversight-tabs-bar" class="proj-view-switcher"></div>` : ''}
-          ${canCreateProject ? '<button class="btn btn-primary shadow-hover" id="btn-create-project" style="width: auto; padding: 0 1.25rem; height: 40px; font-size: 0.88rem; font-family: var(--font-family); display: inline-flex; align-items: center; gap: 0.4rem;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg><span>Create Project</span></button>' : ''}
+          ${showFilterSortControls ? `
+            <select id="select-status-filter" class="premium-input" style="width:auto; min-width:130px; height:40px; padding:0 0.75rem; font-size:0.84rem;" title="Filter by status">
+              <option value="all" ${statusFilter === 'all' ? 'selected' : ''}>All Statuses</option>
+              <option value="in_progress" ${statusFilter === 'in_progress' ? 'selected' : ''}>In Progress</option>
+              <option value="accepted" ${statusFilter === 'accepted' ? 'selected' : ''}>Accepted</option>
+              <option value="proposed" ${statusFilter === 'proposed' ? 'selected' : ''}>Proposed</option>
+              <option value="closed" ${statusFilter === 'closed' ? 'selected' : ''}>Closed / Completed</option>
+            </select>
+            <select id="select-sort-projects" class="premium-input" style="width:auto; min-width:130px; height:40px; padding:0 0.75rem; font-size:0.84rem;" title="Sort projects">
+              <option value="default" ${sortBy === 'default' ? 'selected' : ''}>Default Order</option>
+              <option value="priority" ${sortBy === 'priority' ? 'selected' : ''}>Urgent First</option>
+              <option value="newest" ${sortBy === 'newest' ? 'selected' : ''}>Newest First</option>
+              <option value="oldest" ${sortBy === 'oldest' ? 'selected' : ''}>Oldest First</option>
+            </select>
+          ` : ''}
+          ${showOversightTabs ? '<div id="oversight-tabs-bar" class="proj-view-switcher"></div>' : ''}
+          ${canCreateProject ? '<button class="btn btn-primary shadow-hover" id="btn-create-project" style="width: auto; padding: 0 1.25rem; height: 40px; font-size: 0.88rem; font-family: var(--font-family); display: inline-flex; align-items: center; gap: 0.4rem;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg><span>' + (isCoordinator ? 'Add New Project' : 'Create Project') + '</span></button>' : ''}
         </div>
       </div>
+      ${showCoordinatorKpis ? '<div id="coordinator-kpi-strip" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:0.85rem; margin-bottom:1.15rem;"></div>' : ''}
       <div class="dashboard-content" id="project-list-container">
         <div class="spinner" style="border-top-color: var(--primary); margin: 40px auto; display: block; width: 32px; height: 32px;"></div>
       </div>
-      <div id="project-modal-container"></div>
       <style>
         .project-row-clickable {
           cursor: pointer;
@@ -659,6 +844,7 @@ export async function ProjectDashboard(route, router) {
                 <th>ID & Title</th>
                 <th>Client</th>
                 <th>Type</th>
+                <th>Priority</th>
                 <th>Status</th>
                 <th>Faculty Lead</th>
                 <th>Progress</th>
@@ -670,6 +856,7 @@ export async function ProjectDashboard(route, router) {
             <tbody>
               ${listToRender.map(p => {
                 const pStatus = (p.status || 'active').toLowerCase();
+                const priority = (p.priority || 'normal').toLowerCase();
                 const progress = computeProgress(p);
                 return `
                   <tr class="project-row-clickable" data-project-id="${p.id}">
@@ -679,6 +866,11 @@ export async function ProjectDashboard(route, router) {
                     </td>
                     <td>${escapeHtml(p.client_name || 'N/A')}</td>
                     <td><span style="color: var(--text-muted); font-size: 0.9rem;">${escapeHtml(p.project_type || 'N/A')}</span></td>
+                    <td>
+                      <span class="status-badge ${priority === 'urgent' ? 'rejected' : 'in_progress'}" style="font-size:0.72rem;">
+                        ${escapeHtml(priority.toUpperCase())}
+                      </span>
+                    </td>
                     <td><span class="status-badge ${pStatus.replace(' ', '_')}">${escapeHtml((p.status || 'active').replace('_', ' '))}</span></td>
                     <td>${escapeHtml(getFacultyNames(p))}</td>
                     <td><strong>${progress}%</strong></td>
@@ -689,7 +881,10 @@ export async function ProjectDashboard(route, router) {
                       ` : '<span style="color:var(--text-muted); font-size:0.8rem;">—</span>'}
                     </td>
                     <td style="text-align: right; white-space: nowrap;">
-                      <button type="button" class="btn btn-sm btn-primary shadow-hover btn-view-project" data-id="${p.id}">View</button>
+                      <div style="display:inline-flex; gap:0.4rem; align-items:center; justify-content:flex-end;">
+                        ${pStatus === 'accepted' && canStartProjects ? `<button type="button" class="btn btn-sm btn-primary btn-start-project" data-id="${p.id}">Start Project</button>` : ''}
+                        <button type="button" class="btn btn-sm btn-primary shadow-hover btn-view-project" data-id="${p.id}">View</button>
+                      </div>
                     </td>
                   </tr>
                 `;
@@ -730,26 +925,79 @@ export async function ProjectDashboard(route, router) {
       }
 
       const q = searchQuery.trim().toLowerCase();
-      const applySearch = (list) => {
-        if (!q) return list;
-        return list.filter(p =>
-          (p.title || '').toLowerCase().includes(q) ||
-          formatProjCode(p.id).toLowerCase().includes(q) ||
-          (p.client_name || '').toLowerCase().includes(q) ||
-          getFacultyNames(p).toLowerCase().includes(q) ||
-          (p.project_type || '').toLowerCase().includes(q) ||
-          (p.status || '').toLowerCase().includes(q)
-        );
+      const applyFiltersAndSort = (list) => {
+        let out = list;
+        if (q) {
+          out = out.filter(p =>
+            (p.title || '').toLowerCase().includes(q) ||
+            formatProjCode(p.id).toLowerCase().includes(q) ||
+            (p.client_name || '').toLowerCase().includes(q) ||
+            getFacultyNames(p).toLowerCase().includes(q) ||
+            (p.project_type || '').toLowerCase().includes(q) ||
+            (p.status || '').toLowerCase().includes(q) ||
+            (p.priority || '').toLowerCase().includes(q)
+          );
+        }
+        if (statusFilter !== 'all') {
+          out = out.filter(p => {
+            const st = (p.status || '').toLowerCase();
+            if (statusFilter === 'closed') return ['closed', 'completed'].includes(st);
+            return st === statusFilter;
+          });
+        }
+        if (sortBy === 'priority') {
+          out = [...out].sort((a, b) => {
+            const pa = (a.priority || '').toLowerCase() === 'urgent' ? 0 : 1;
+            const pb = (b.priority || '').toLowerCase() === 'urgent' ? 0 : 1;
+            if (pa !== pb) return pa - pb;
+            return (Number(b.id) || 0) - (Number(a.id) || 0);
+          });
+        } else if (sortBy === 'newest') {
+          out = [...out].sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0));
+        } else if (sortBy === 'oldest') {
+          out = [...out].sort((a, b) => (Number(a.id) || 0) - (Number(b.id) || 0));
+        }
+        return out;
       };
 
+      const filteredAll = applyFiltersAndSort(allProjects);
+      const kpiStrip = container.querySelector('#coordinator-kpi-strip');
+      if (kpiStrip && showCoordinatorKpis) {
+        const totalCount = filteredAll.length;
+        const inProgressCount = filteredAll.filter(p => (p.status || '').toLowerCase() === 'in_progress').length;
+        const urgentCount = filteredAll.filter(p => (p.priority || '').toLowerCase() === 'urgent').length;
+        const avgProgress = totalCount > 0
+          ? Math.round(filteredAll.reduce((sum, p) => sum + computeProgress(p), 0) / totalCount)
+          : 0;
+        const cardStyle = 'background:var(--surface-card); border:1px solid var(--border-color); border-radius:12px; padding:0.9rem 1rem;';
+        kpiStrip.innerHTML = `
+          <div style="${cardStyle}">
+            <div style="font-size:0.74rem; color:var(--text-muted); font-weight:700; text-transform:uppercase;">Total Projects</div>
+            <div style="font-size:1.45rem; font-weight:800; color:var(--text-main); margin-top:0.2rem;">${totalCount}</div>
+          </div>
+          <div style="${cardStyle}">
+            <div style="font-size:0.74rem; color:var(--text-muted); font-weight:700; text-transform:uppercase;">In Progress</div>
+            <div style="font-size:1.45rem; font-weight:800; color:#2563eb; margin-top:0.2rem;">${inProgressCount}</div>
+          </div>
+          <div style="${cardStyle}">
+            <div style="font-size:0.74rem; color:var(--text-muted); font-weight:700; text-transform:uppercase;">Urgent</div>
+            <div style="font-size:1.45rem; font-weight:800; color:#dc2626; margin-top:0.2rem;">${urgentCount}</div>
+          </div>
+          <div style="${cardStyle}">
+            <div style="font-size:0.74rem; color:var(--text-muted); font-weight:700; text-transform:uppercase;">Average Progress</div>
+            <div style="font-size:1.45rem; font-weight:800; color:#059669; margin-top:0.2rem;">${avgProgress}%</div>
+          </div>
+        `;
+      }
+
       if (!showOversightTabs) {
-        listContainer.innerHTML = renderAllTable(applySearch(allProjects));
+        listContainer.innerHTML = renderAllTable(filteredAll);
       } else if (currentTab === 'proposals') {
-        listContainer.innerHTML = renderProposalsTable(applySearch(proposalsList));
+        listContainer.innerHTML = renderProposalsTable(applyFiltersAndSort(proposalsList));
       } else if (currentTab === 'active') {
-        listContainer.innerHTML = renderActiveTable(applySearch(activeList));
+        listContainer.innerHTML = renderActiveTable(applyFiltersAndSort(activeList));
       } else {
-        listContainer.innerHTML = renderAllTable(applySearch(allProjects));
+        listContainer.innerHTML = renderAllTable(filteredAll);
       }
 
       listContainer.querySelectorAll('.btn-open-review').forEach(btn => {
@@ -817,10 +1065,24 @@ export async function ProjectDashboard(route, router) {
       renderMainView();
     });
 
+    container.querySelector('#select-status-filter')?.addEventListener('change', (e) => {
+      statusFilter = e.target.value;
+      renderMainView();
+    });
+
+    container.querySelector('#select-sort-projects')?.addEventListener('change', (e) => {
+      sortBy = e.target.value;
+      renderMainView();
+    });
+
     const createBtn = container.querySelector('#btn-create-project');
     if (createBtn) {
       createBtn.addEventListener('click', () => {
-        router.push(basePath + '/create');
+        if (isCoordinator) {
+          showCoordinatorCreateModal();
+        } else {
+          router.push(basePath + '/create');
+        }
       });
     }
 

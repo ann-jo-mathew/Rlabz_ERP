@@ -42,7 +42,40 @@ export async function ProjectCreate(route, router) {
 
             <div class="form-group form-full-width">
               <label>Description</label>
-              <textarea name="description" class="premium-input" rows="4" placeholder="Briefly describe the project's goals and scope..."></textarea>
+            <div class="form-group">
+              <label>Project Source</label>
+              <select name="source_type" id="create-source-type" class="premium-input">
+                <option value="">Select source (optional)</option>
+                <option value="client">Client</option>
+                <option value="inhouse">In-house</option>
+                <option value="research">Research</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Brought By</label>
+              <select name="brought_by" id="create-brought-by" class="premium-input">
+                <option value="">Select source first</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Contact Email</label>
+              <input type="email" name="contact_email" class="premium-input" placeholder="client@example.com" />
+            </div>
+            <div class="form-group">
+              <label>Contact Phone</label>
+              <input type="text" name="contact_phone" class="premium-input" placeholder="+91 ..." />
+            </div>
+            <div class="form-group form-full-width">
+              <label>Description</label>
+              <textarea name="description" class="premium-input" rows="3" placeholder="Briefly describe the project's goals and scope..."></textarea>
+            </div>
+            <div class="form-group form-full-width">
+              <label>Requirements</label>
+              <textarea name="requirements" class="premium-input" rows="3" placeholder="Key client requirements or feature specifications..."></textarea>
+            </div>
+            <div class="form-group form-full-width">
+              <label>Deliverables</label>
+              <textarea name="deliverables" class="premium-input" rows="2" placeholder="Expected final deliverables..."></textarea>
             </div>
 
             <div class="form-group">
@@ -51,8 +84,21 @@ export async function ProjectCreate(route, router) {
             </div>
 
             <div class="form-group">
+              <label>Expected Timeline</label>
+              <input type="date" name="expected_timeline" class="premium-input" />
+            </div>
+
+            <div class="form-group">
+              <label>Priority</label>
+              <select name="priority" class="premium-input">
+                <option value="normal" selected>Normal</option>
+                <option value="urgent">Urgent</option>
+              </select>
+            </div>
+
+            <div class="form-group">
               <label>Status</label>
-              <select name="status" class="premium-input">
+              <select name="status" id="create-status-select" class="premium-input">
                 <option value="proposed">Proposed</option>
                 <option value="accepted">Accepted</option>
                 <option value="rejected">Rejected</option>
@@ -94,18 +140,43 @@ export async function ProjectCreate(route, router) {
   `;
 
   const backBtn = container.querySelector('#btn-back');
+  const authStore = useAuthStore();
+  const isDirector = authStore.role === 'director';
+  const isCoordinator = authStore.role === 'coordinator';
+
   if (backBtn) {
     backBtn.addEventListener('click', () => {
       const basePath = route.path.replace(/\/create$/, '');
-      router.push(basePath || (useAuthStore().role === 'developer' ? '/developer/projects' : '/director/projects'));
+      const fallbackPath = authStore.role === 'developer'
+        ? '/developer/projects'
+        : (isCoordinator ? '/coordinator/projects' : '/director/projects');
+      router.push(basePath || fallbackPath);
     });
   }
 
   const form = container.querySelector('#form-create-project');
   const errorSpan = container.querySelector('#form-error');
   const btnSubmit = container.querySelector('#btn-submit');
-  const authStore = useAuthStore();
-  const isDirector = authStore.role === 'director';
+  const sourceSel = container.querySelector('#create-source-type');
+  const broughtSel = container.querySelector('#create-brought-by');
+  const statusSel = container.querySelector('#create-status-select');
+
+  sourceSel?.addEventListener('change', () => {
+    const val = sourceSel.value;
+    const opts = val === 'client'
+      ? ['Client', 'Coordinator', 'Director', 'Alumni', 'Faculty', 'Management']
+      : (val ? ['Internal', 'Faculty', 'Coordinator', 'Director', 'Student'] : []);
+    if (broughtSel) {
+      broughtSel.innerHTML = opts.length
+        ? `<option value="">Select brought by</option>${opts.map(o => `<option value="${o}">${o}</option>`).join('')}`
+        : '<option value="">Select source first</option>';
+    }
+  });
+
+  if (isCoordinator && statusSel) {
+    statusSel.value = 'proposed';
+    statusSel.disabled = true;
+  }
 
   if (isDirector) {
     btnSubmit.disabled = true;
@@ -126,7 +197,14 @@ export async function ProjectCreate(route, router) {
     btnSubmit.textContent = 'Creating...';
 
     const formData = new FormData(form);
-    const payload = Object.fromEntries(formData.entries());
+    const payload = {};
+    for (const [k, v] of formData.entries()) {
+      const trimmed = typeof v === 'string' ? v.trim() : v;
+      if (trimmed !== '') payload[k] = trimmed;
+    }
+    if (isCoordinator) {
+      payload.status = 'proposed';
+    }
 
     try {
       const token = localStorage.getItem('token');
@@ -142,7 +220,10 @@ export async function ProjectCreate(route, router) {
       const data = await response.json();
       if (data.status === 'success' || response.ok) {
         const basePath = route.path.replace(/\/create$/, '');
-        router.push(basePath || (authStore.role === 'developer' ? '/developer/projects' : '/director/projects'));
+        const fallbackPath = authStore.role === 'developer'
+          ? '/developer/projects'
+          : (isCoordinator ? '/coordinator/projects' : '/director/projects');
+        router.push(basePath || fallbackPath);
       } else {
         errorSpan.textContent = data.message || data.error || 'Failed to create project.';
         btnSubmit.disabled = false;

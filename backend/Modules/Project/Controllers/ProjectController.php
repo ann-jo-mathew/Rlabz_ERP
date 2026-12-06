@@ -6,6 +6,9 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Modules\Coordinator\Models\ClientRequirement;
+use Modules\Coordinator\Models\ProjectClosure;
+use Modules\Coordinator\Models\RequirementChange;
 use Modules\Project\Models\Project;
 
 class ProjectController extends Controller
@@ -339,7 +342,17 @@ class ProjectController extends Controller
     {
         $user = $request->input('auth_user') ?? [];
         
-        $project = Project::with(['faculty', 'students.studentProfile', 'modules.tasks.assignee', 'modules.tasks.creator', 'modules.students.studentProfile'])->find($id);
+        $project = Project::with([
+            'creator',
+            'faculty',
+            'students.studentProfile',
+            'modules.tasks.assignee',
+            'modules.tasks.creator',
+            'modules.students.studentProfile',
+            'closure.closer',
+            'certificates.student',
+            'certificates.module',
+        ])->find($id);
         if (!$project) {
             return response()->json(['error' => 'Project not found'], 404);
         }
@@ -349,6 +362,7 @@ class ProjectController extends Controller
         }
 
         $this->enrichProjectsPayload([$project], $user);
+        $project->setAttribute('requirements_text', $project->getOriginal('requirements') ?? $project->requirements);
 
         return response()->json(['status' => 'success', 'data' => $project]);
     }
@@ -560,14 +574,36 @@ class ProjectController extends Controller
         $validated = $request->validate([
             'title' => 'required|string|max:255',
             'project_type' => 'nullable|string|max:100',
+            'source_type' => 'nullable|in:faculty,student,alumni,institution,external,other',
+            'brought_by' => 'required_if:source_type,other|nullable|string|max:150',
             'client_name' => 'nullable|string|max:255',
+            'contact_email' => 'nullable|email|max:255',
+            'contact_phone' => ['nullable', 'regex:/^[0-9+\-\s()]{7,20}$/'],
+            'requirements' => 'nullable|string',
+            'deliverables' => 'nullable|string',
             'description' => 'nullable|string',
-            'budget' => 'nullable|numeric',
+            'budget' => 'nullable|numeric|min:0',
+            'expected_timeline' => 'nullable|date',
             'start_date' => 'nullable|date',
             'end_date' => 'nullable|date',
+            'priority' => 'nullable|in:normal,urgent',
             'status' => 'nullable|string',
             'drive_link' => 'nullable|string|max:2048'
         ]);
+
+        $role = $request->input('auth_user')['role'] ?? '';
+        if ($role === 'coordinator') {
+            $validated['status'] = 'proposed';
+        }
+        if (empty($validated['deliverables']) && !empty($validated['description'])) {
+            $validated['deliverables'] = $validated['description'];
+        }
+        if (empty($validated['expected_timeline']) && !empty($validated['end_date'])) {
+            $validated['expected_timeline'] = $validated['end_date'];
+        }
+        if (empty($validated['priority'])) {
+            $validated['priority'] = 'normal';
+        }
 
         $validated['created_by'] = $this->getUserId($request) ?? 1;
 
@@ -594,8 +630,31 @@ class ProjectController extends Controller
             return response()->json(['error' => 'Project not found'], 404);
         }
 
-        $project->status = 'completed';
-        $project->save();
+        $hasFinalStatus = $request->filled('final_status');
+        if ($hasFinalStatus) {
+            $validated = $request->validate([
+                'final_status' => 'required|string|max:50',
+                'remarks' => 'nullable|string',
+                'closure_date' => 'nullable|date',
+            ]);
+            $project->status = 'closed';
+            $project->save();
+
+            if (Schema::hasTable('project_closures')) {
+                ProjectClosure::updateOrCreate(
+                    ['project_id' => $project->id],
+                    [
+                        'closed_by' => $this->getUserId($request) ?? 1,
+                        'closure_date' => $validated['closure_date'] ?? now(),
+                        'final_status' => $validated['final_status'],
+                        'remarks' => $validated['remarks'] ?? null,
+                    ]
+                );
+            }
+        } else {
+            $project->status = 'completed';
+            $project->save();
+        }
         
         if (Schema::hasTable('audit_logs')) {
             DB::table('audit_logs')->insert([
@@ -681,6 +740,59 @@ class ProjectController extends Controller
             'data' => $changes,
             'count' => count($changes)
         ]);
+    }
+
+    public function storeRequirementChange(Request $request, $id)
+    {
+        $user = $request->input('auth_user') ?? [];
+        $role = $user['role'] ?? '';
+        $permissions = $user['permissions'] ?? [];
+
+        if ($role === 'director') {
+            return response()->json(['error' => 'Forbidden: Director has read-only access to client requirements'], 403);
+        }
+
+        if (
+            !in_array($role, ['coordinator', 'developer', 'admin'], true) &&
+            !in_array('project.client_requirements.create', $permissions, true)
+        ) {
+            return response()->json(['error' => 'Forbidden: Missing permission project.client_requirements.create'], 403);
+        }
+
+        $validated = $request->validate([
+            'client_requirement_id' => 'required|integer|exists:client_requirements,id',
+            'new_description' => 'nullable|string',
+            'change_description' => 'required|string',
+            'reason' => 'nullable|string',
+            'new_document_path' => 'nullable|string|max:500',
+            'changed_on' => 'nullable|date',
+        ]);
+
+        $requirement = ClientRequirement::where('id', $validated['client_requirement_id'])
+            ->where('project_id', $id)
+            ->first();
+
+        if (!$requirement) {
+            return response()->json(['error' => 'Selected requirement does not belong to this project'], 422);
+        }
+
+        $userId = $this->getUserId($request);
+        if (!$userId) {
+            return response()->json(['error' => 'Unable to identify current user'], 400);
+        }
+
+        $change = RequirementChange::create([
+            'client_requirement_id' => $requirement->id,
+            'previous_value' => json_encode($requirement),
+            'updated_value' => json_encode($validated),
+            'changed_by' => $userId,
+        ]);
+
+        return response()->json([
+            'status' => 'success',
+            'message' => 'Requirement change recorded successfully',
+            'data' => $change->load('clientRequirement', 'requester', 'approver'),
+        ], 201);
     }
 
     public function getWorkLogs(Request $request, $id)
