@@ -1558,20 +1558,98 @@ class StudentController extends Controller
     private function ensureChatParticipant($chatId, $userId)
     {
         if (!$chatId || !$userId) return;
-        $exists = DB::table('chat_participants')
-            ->where('chat_id', $chatId)
-            ->where('user_id', $userId)
-            ->exists();
+        try {
+            $exists = DB::table('chat_participants')
+                ->where('chat_id', $chatId)
+                ->where('user_id', $userId)
+                ->exists();
 
-        if (!$exists) {
-            DB::table('chat_participants')->insert([
-                'chat_id' => $chatId,
-                'user_id' => $userId,
-                'joined_at' => now(),
+            if (!$exists) {
+                DB::table('chat_participants')->insert([
+                    'chat_id' => $chatId,
+                    'user_id' => $userId,
+                    'joined_at' => now(),
+                    'created_at' => now(),
+                    'updated_at' => now()
+                ]);
+            }
+        } catch (\Throwable $e) {
+            \Log::warning('Student chat participant sync skipped: ' . $e->getMessage());
+        }
+    }
+
+    private function resolveProjectChatId($projectId, $studentId, $facultyId, $type)
+    {
+        if ($type === 'individual' && $facultyId) {
+            $chat = DB::table('chats')
+                ->where('project_id', $projectId)
+                ->where('title', "Individual: Faculty-{$facultyId}_Student-{$studentId}")
+                ->first();
+
+            if (!$chat) {
+                try {
+                    $chat = DB::table('chats')
+                        ->join('chat_participants as p1', 'p1.chat_id', '=', 'chats.id')
+                        ->join('chat_participants as p2', 'p2.chat_id', '=', 'chats.id')
+                        ->where('chats.project_id', $projectId)
+                        ->where('chats.title', 'like', 'Individual:%')
+                        ->where('p1.user_id', $facultyId)
+                        ->where('p2.user_id', $studentId)
+                        ->select('chats.id')
+                        ->first();
+                } catch (\Throwable $e) {
+                    \Log::warning('Student individual chat participant lookup skipped: ' . $e->getMessage());
+                    $chat = null;
+                }
+            }
+
+            if (!$chat) {
+                $chatId = DB::table('chats')->insertGetId([
+                    'project_id' => $projectId,
+                    'title' => "Individual: Faculty-{$facultyId}_Student-{$studentId}",
+                    'created_by' => $studentId,
+                    'is_active' => true,
+                    'created_at' => now(),
+                    'updated_at' => now()
+                ]);
+            } else {
+                $chatId = $chat->id;
+            }
+
+            $this->ensureChatParticipant($chatId, $studentId);
+            $this->ensureChatParticipant($chatId, $facultyId);
+
+            return $chatId;
+        }
+
+        $chat = DB::table('chats')
+            ->where('project_id', $projectId)
+            ->where(function ($q) {
+                $q->where('title', 'Project Group Chat')
+                  ->orWhere('title', 'Project Chat')
+                  ->orWhereNull('title');
+            })
+            ->first();
+
+        if (!$chat) {
+            $chatId = DB::table('chats')->insertGetId([
+                'project_id' => $projectId,
+                'title' => 'Project Group Chat',
+                'created_by' => $studentId,
+                'is_active' => true,
                 'created_at' => now(),
                 'updated_at' => now()
             ]);
+        } else {
+            $chatId = $chat->id;
         }
+
+        $this->ensureChatParticipant($chatId, $studentId);
+        if ($facultyId) {
+            $this->ensureChatParticipant($chatId, $facultyId);
+        }
+
+        return $chatId;
     }
 
     public function getChatMessages(Request $request, $projectId)
@@ -1600,70 +1678,7 @@ class StudentController extends Controller
             $type = ($hasIndividualChat || $facultyId) ? 'individual' : 'group';
         }
 
-        if ($type === 'individual' && $facultyId) {
-            // Find or create 1-on-1 chat with assigned supervisor
-            $chat = DB::table('chats')
-                ->where('project_id', $projectId)
-                ->where('title', "Individual: Faculty-{$facultyId}_Student-{$studentId}")
-                ->first();
-
-            if (!$chat) {
-                // Check by participants as fallback
-                $chat = DB::table('chats')
-                    ->join('chat_participants as p1', 'p1.chat_id', '=', 'chats.id')
-                    ->join('chat_participants as p2', 'p2.chat_id', '=', 'chats.id')
-                    ->where('chats.project_id', $projectId)
-                    ->where('chats.title', 'like', 'Individual:%')
-                    ->where('p1.user_id', $facultyId)
-                    ->where('p2.user_id', $studentId)
-                    ->select('chats.id')
-                    ->first();
-            }
-
-            if (!$chat) {
-                $chatId = DB::table('chats')->insertGetId([
-                    'project_id' => $projectId,
-                    'title' => "Individual: Faculty-{$facultyId}_Student-{$studentId}",
-                    'created_by' => $studentId,
-                    'is_active' => true,
-                    'created_at' => now(),
-                    'updated_at' => now()
-                ]);
-            } else {
-                $chatId = $chat->id;
-            }
-
-            $this->ensureChatParticipant($chatId, $studentId);
-            $this->ensureChatParticipant($chatId, $facultyId);
-        } else {
-            // Group chat for project
-            $chat = DB::table('chats')
-                ->where('project_id', $projectId)
-                ->where(function ($q) {
-                    $q->where('title', 'Project Group Chat')
-                      ->orWhere('title', 'Project Chat')
-                      ->orWhereNull('title');
-                })
-                ->first();
-
-            if (!$chat) {
-                $chatId = DB::table('chats')->insertGetId([
-                    'project_id' => $projectId,
-                    'title' => 'Project Group Chat',
-                    'created_by' => $studentId,
-                    'is_active' => true,
-                    'created_at' => now(),
-                    'updated_at' => now()
-                ]);
-            } else {
-                $chatId = $chat->id;
-            }
-
-            $this->ensureChatParticipant($chatId, $studentId);
-            if ($facultyId) {
-                $this->ensureChatParticipant($chatId, $facultyId);
-            }
-        }
+        $chatId = $this->resolveProjectChatId($projectId, $studentId, $facultyId, $type);
 
         $messages = DB::table('chat_messages')
             ->join('users', 'users.id', '=', 'chat_messages.sender_id')
@@ -1729,69 +1744,9 @@ class StudentController extends Controller
             $type = $facultyId ? 'individual' : 'group';
         }
 
-        if ($type === 'individual' && $facultyId) {
-            $chat = DB::table('chats')
-                ->where('project_id', $projectId)
-                ->where('title', "Individual: Faculty-{$facultyId}_Student-{$studentId}")
-                ->first();
+        $chatId = $this->resolveProjectChatId($projectId, $studentId, $facultyId, $type);
 
-            if (!$chat) {
-                $chat = DB::table('chats')
-                    ->join('chat_participants as p1', 'p1.chat_id', '=', 'chats.id')
-                    ->join('chat_participants as p2', 'p2.chat_id', '=', 'chats.id')
-                    ->where('chats.project_id', $projectId)
-                    ->where('chats.title', 'like', 'Individual:%')
-                    ->where('p1.user_id', $facultyId)
-                    ->where('p2.user_id', $studentId)
-                    ->select('chats.id')
-                    ->first();
-            }
-
-            if (!$chat) {
-                $chatId = DB::table('chats')->insertGetId([
-                    'project_id' => $projectId,
-                    'title' => "Individual: Faculty-{$facultyId}_Student-{$studentId}",
-                    'created_by' => $studentId,
-                    'is_active' => true,
-                    'created_at' => now(),
-                    'updated_at' => now()
-                ]);
-            } else {
-                $chatId = $chat->id;
-            }
-
-            $this->ensureChatParticipant($chatId, $studentId);
-            $this->ensureChatParticipant($chatId, $facultyId);
-        } else {
-            $chat = DB::table('chats')
-                ->where('project_id', $projectId)
-                ->where(function ($q) {
-                    $q->where('title', 'Project Group Chat')
-                      ->orWhere('title', 'Project Chat')
-                      ->orWhereNull('title');
-                })
-                ->first();
-
-            if (!$chat) {
-                $chatId = DB::table('chats')->insertGetId([
-                    'project_id' => $projectId,
-                    'title' => 'Project Group Chat',
-                    'created_by' => $studentId,
-                    'is_active' => true,
-                    'created_at' => now(),
-                    'updated_at' => now()
-                ]);
-            } else {
-                $chatId = $chat->id;
-            }
-
-            $this->ensureChatParticipant($chatId, $studentId);
-            if ($facultyId) {
-                $this->ensureChatParticipant($chatId, $facultyId);
-            }
-        }
-
-        $text = trim($request->input('text', ''));
+        $text = trim((string) ($request->input('text') ?? ''));
         $attachment = null;
 
         if ($request->hasFile('file')) {

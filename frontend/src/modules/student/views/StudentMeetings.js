@@ -590,9 +590,7 @@ export async function StudentMeetings(route, router) {
                   Meeting Agenda &amp; Supervisor Instructions
                 </div>
               </div>
-              <div class="student-meet-notes-body">
-                ${selectedEvent.agenda}
-              </div>
+              <div class="student-meet-notes-body">${(selectedEvent.agenda || '').trim()}</div>
             </div>
           ` : ''}
 
