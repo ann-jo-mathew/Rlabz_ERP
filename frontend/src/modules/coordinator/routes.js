@@ -15,7 +15,7 @@ const routes = [
         path: 'projects',
         name: 'coordinator-projects',
         meta: { requiredAnyPermissions: ['view-projects', 'project.view_global'] },
-        component: () => import('./views/CoordinatorProjects.js')
+        component: () => import('@/modules/project/views/ProjectDashboard.js')
       },
       {
         path: 'projects/create',
@@ -27,12 +27,12 @@ const routes = [
         path: 'projects/:id',
         name: 'coordinator-projects-details',
         meta: { requiredAnyPermissions: ['view-projects', 'project.view_global'] },
-        component: () => import('./views/CoordinatorProjectDetail.js')
+        component: () => import('@/modules/project/views/ProjectDetails.js')
       },
       {
         path: 'students',
         name: 'coordinator-students',
-        meta: { requiredAnyPermissions: ['view-student'] },
+        meta: { requiredAnyPermissions: ['view-coordinator', 'view-student'] },
         component: () => import('./views/CoordinatorStudents.js')
       },
       {

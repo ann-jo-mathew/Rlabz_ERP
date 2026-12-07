@@ -1,5 +1,7 @@
 import { useAuthStore } from '../../../core/stores/auth.js';
 import { API_BASE } from '../../../core/config/api.js';
+import { DashboardLayout } from '../../../core/layouts/DashboardLayout.js';
+import { getExtraWorkspaceSections, renderExtraSectionsHTML, isSidebarLinkActive } from '../../../core/config/sidebarCatalog.js';
 import '../finance.css';
 
 export function updateFinanceSidebar() {
@@ -10,22 +12,16 @@ export function updateFinanceSidebar() {
   sidebarNav.querySelectorAll('a').forEach(a => {
     const href = a.getAttribute('href');
     if (href) {
-      // Exact match for the root finance dashboard, prefix match for others
-      const isActive = (href === '/finance') 
-        ? (currentPath === '/finance' || currentPath === '/finance/')
-        : (currentPath === href || currentPath.startsWith(href + '/'));
-
-      if (isActive) {
-        a.classList.add('active');
-      } else {
-        a.classList.remove('active');
-      }
+      a.classList.toggle('active', isSidebarLinkActive(href, currentPath));
     }
   });
 }
 
 export async function FinanceLayout(contentChild, route, router) {
   const authStore = useAuthStore();
+  if (authStore.role !== 'finance') {
+    return await DashboardLayout(contentChild, route, router);
+  }
   const currentPath = window.location.pathname;
   
   const wrapper = document.createElement('div');
@@ -37,15 +33,7 @@ export async function FinanceLayout(contentChild, route, router) {
   const email = authStore.user?.email || 'finance@rajagiri.edu';
   const department = authStore.user?.department || 'Finance & Accounts';
 
-  const isDedicatedFinanceRole = authStore.role === 'finance';
-  const returnPortalPath = authStore.user?.defaultRoute || (authStore.role === 'student' ? '/student' : (authStore.role === 'faculty' ? '/faculty' : (authStore.role === 'coordinator' ? '/coordinator' : (authStore.role === 'admin' ? '/admin' : '/dashboard'))));
-
   const navLinks = [
-    ...(!isDedicatedFinanceRole ? [{
-      path: returnPortalPath,
-      title: '← Return to Portal',
-      icon: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>'
-    }] : []),
     { path: '/finance', title: 'Finance Overview', icon: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect></svg>' },
     { path: '/finance/projects', title: 'Project Finance', icon: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>' },
     { path: '/finance/cost-distribution', title: 'Cost Distribution', icon: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>' },
@@ -61,12 +49,13 @@ export async function FinanceLayout(contentChild, route, router) {
 
   const navLinksHTML = navLinks.map(mod => `
     <li>
-      <a href="${mod.path}">
+      <a href="${mod.path}" class="${isSidebarLinkActive(mod.path, currentPath) ? 'active' : ''}">
         ${mod.icon}
         <span>${mod.title}</span>
       </a>
     </li>
   `).join('');
+  const extraHTML = renderExtraSectionsHTML(getExtraWorkspaceSections(authStore), currentPath);
 
   let topbarTitle = 'FINANCE & PAYROLL';
   if (currentPath === '/finance/profile' || route?.name === 'finance-profile') {
@@ -102,6 +91,7 @@ export async function FinanceLayout(contentChild, route, router) {
         <ul>
           ${navLinksHTML}
         </ul>
+        <div id="extra-workspace-sections">${extraHTML}</div>
       </nav>
     </aside>
 

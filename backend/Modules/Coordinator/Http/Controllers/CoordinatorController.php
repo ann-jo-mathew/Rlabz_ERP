@@ -666,7 +666,17 @@ class CoordinatorController extends Controller
             'password' => Hash::make($validated['password']),
             'phone' => $validated['phone'] ?? null,
             'role' => 'student',
-            'permissions' => json_encode(['view-student', 'view-projects', 'view-communication', 'view-github', 'view-certificates-read']),
+            'permissions' => json_encode([
+                'view-student',
+                'view-projects',
+                'view-communication',
+                'view-github',
+                'view-certificates-read',
+                'project.view_assigned',
+                'project.task.update',
+                'project.history.view',
+                'project.team.view',
+            ]),
             'created_at' => now(),
             'updated_at' => now(),
         ]);

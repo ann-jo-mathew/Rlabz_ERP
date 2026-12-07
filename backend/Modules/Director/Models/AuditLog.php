@@ -1,6 +1,6 @@
 <?php
 
-namespace Modules\Dashboard\Models;
+namespace Modules\Director\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Factories\HasFactory;

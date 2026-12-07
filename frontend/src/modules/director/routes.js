@@ -13,7 +13,7 @@ const directorChildren = [
     name: 'director-dashboard-projects',
     title: 'DIRECTOR DASHBOARD',
     meta: { requiredAnyPermissions: ['view-projects', 'project.view_global', 'project.view_assigned'] },
-    component: () => import('./views/DirectorProjects.js')
+    component: () => import('@/modules/project/views/ProjectDashboard.js')
   },
   {
     path: 'projects/create',
@@ -33,14 +33,14 @@ const directorChildren = [
     path: 'students',
     name: 'director-dashboard-students',
     title: 'DIRECTOR DASHBOARD',
-    meta: { requiredAnyPermissions: ['view-student'] },
+    meta: { requiredAnyPermissions: ['view-dashboard', 'view-student'] },
     component: () => import('./views/DirectorStudents.js')
   },
   {
     path: 'students/:id',
     name: 'director-dashboard-student-detail',
     title: 'DIRECTOR DASHBOARD',
-    meta: { requiredAnyPermissions: ['view-student'] },
+    meta: { requiredAnyPermissions: ['view-dashboard', 'view-student'] },
     component: () => import('./views/DirectorStudentDetail.js')
   },
   {
@@ -61,7 +61,7 @@ const directorChildren = [
     path: 'audit',
     name: 'director-dashboard-audit',
     title: 'DIRECTOR DASHBOARD',
-    meta: { requiredAnyPermissions: ['view-audit-notifications', 'admin.audit_logs'] },
+    meta: { requiredAnyPermissions: ['view-audit-notifications'] },
     component: () => import('./views/DirectorAuditLog.js')
   },
   {

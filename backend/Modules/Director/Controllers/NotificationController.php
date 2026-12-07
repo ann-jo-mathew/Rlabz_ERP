@@ -1,10 +1,10 @@
 <?php
 
-namespace Modules\Dashboard\Controllers;
+namespace Modules\Director\Controllers;
 
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
-use Modules\Dashboard\Models\Notification;
+use Modules\Director\Models\Notification;
 
 /**
  * Generic, role-agnostic notification feed. Any feature can create a row here

@@ -46,13 +46,13 @@ const routes = [
       {
         path: 'verify-tasks',
         name: 'faculty-verify-tasks',
-        meta: { requiredAnyPermissions: ['project.submission.review'] },
+        meta: { requiredAnyPermissions: ['view-faculty'] },
         component: () => import('./views/FacultyVerifyTasks.js')
       },
       {
         path: 'verify-task',
         name: 'faculty-verify-task',
-        meta: { requiredAnyPermissions: ['project.submission.review'] },
+        meta: { requiredAnyPermissions: ['view-faculty'] },
         component: () => import('./views/FacultyVerifyTasks.js')
       },
       {

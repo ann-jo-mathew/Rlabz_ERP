@@ -1,5 +1,7 @@
 import { useAuthStore } from '../../../core/stores/auth.js';
 import { API_BASE } from '../../../core/config/api.js';
+import { DashboardLayout } from '../../../core/layouts/DashboardLayout.js';
+import { getExtraWorkspaceSections, renderExtraSectionsHTML, isSidebarLinkActive } from '../../../core/config/sidebarCatalog.js';
 import '../design.css';
 
 export function updateDesignSidebar() {
@@ -10,22 +12,16 @@ export function updateDesignSidebar() {
   sidebarNav.querySelectorAll('a').forEach(a => {
     const href = a.getAttribute('href');
     if (href) {
-      // Exact match for root design dashboard, prefix match for others
-      const isActive = (href === '/design') 
-        ? (currentPath === '/design' || currentPath === '/design/')
-        : (currentPath === href || currentPath.startsWith(href + '/'));
-
-      if (isActive) {
-        a.classList.add('active');
-      } else {
-        a.classList.remove('active');
-      }
+      a.classList.toggle('active', isSidebarLinkActive(href, currentPath));
     }
   });
 }
 
 export async function DesignLayout(contentChild, route, router) {
   const authStore = useAuthStore();
+  if (authStore.role !== 'design_head') {
+    return await DashboardLayout(contentChild, route, router);
+  }
   const currentPath = window.location.pathname;
   
   const wrapper = document.createElement('div');
@@ -37,16 +33,8 @@ export async function DesignLayout(contentChild, route, router) {
   const email = authStore.user?.email || 'designhead@rajagiri.edu';
   const department = authStore.user?.department || 'Design & Creative Studio';
 
-  const isDedicatedDesignRole = authStore.role === 'design_head';
-  const returnPortalPath = authStore.user?.defaultRoute || (authStore.role === 'student' ? '/student' : (authStore.role === 'faculty' ? '/faculty' : (authStore.role === 'coordinator' ? '/coordinator' : (authStore.role === 'admin' ? '/admin' : '/dashboard'))));
-
   // 12 Mandatory Sidebar Entries
   const navLinks = [
-    ...(!isDedicatedDesignRole ? [{
-      path: returnPortalPath,
-      title: '← Return to Portal',
-      icon: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>'
-    }] : []),
     {
       path: '/design',
       title: 'Dashboard',
@@ -111,12 +99,13 @@ export async function DesignLayout(contentChild, route, router) {
 
   const navLinksHTML = navLinks.map(mod => `
     <li>
-      <a href="${mod.path}">
+      <a href="${mod.path}" class="${isSidebarLinkActive(mod.path, currentPath) ? 'active' : ''}">
         ${mod.icon}
         <span>${mod.title}</span>
       </a>
     </li>
   `).join('');
+  const extraHTML = renderExtraSectionsHTML(getExtraWorkspaceSections(authStore), currentPath);
 
   let topbarTitle = 'DESIGN STUDIO & DASHBOARD';
   if (currentPath === '/design/profile' || route?.name === 'design-profile') {
@@ -148,6 +137,7 @@ export async function DesignLayout(contentChild, route, router) {
         <ul>
           ${navLinksHTML}
         </ul>
+        <div id="extra-workspace-sections">${extraHTML}</div>
       </nav>
     </aside>
 

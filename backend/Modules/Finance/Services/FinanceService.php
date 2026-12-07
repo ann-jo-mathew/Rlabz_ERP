@@ -10,7 +10,7 @@ use Modules\Finance\Models\DesignBudgetAllocation;
 use Modules\Finance\Models\DesignRate;
 use Modules\Finance\Models\DesignRateHistory;
 use Modules\Finance\Models\DesignPayment;
-use Modules\Dashboard\Models\Notification;
+use Modules\Director\Models\Notification;
 use Modules\Project\Models\Project;
 use Modules\Project\Models\Task;
 use Illuminate\Support\Facades\Schema;

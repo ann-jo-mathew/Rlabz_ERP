@@ -2,7 +2,7 @@ import { useAuthStore } from '../stores/auth.js';
 import { modules } from '../../module-manifest.js';
 import { API_BASE } from '../config/api.js';
 import { profilePhotoUrl, applyHeaderAvatar, rememberProfilePhoto } from '../shared/profilePhoto.js';
-import { invalidateRouteCache } from '../guards/authGuard.js';
+import { getExtraWorkspaceSections, renderExtraSectionsHTML, isSidebarLinkActive } from '../config/sidebarCatalog.js';
 
 // Primary profile page per role; roles without their own page use the shared /profile.
 const ROLE_PROFILE_ROUTES = {
@@ -92,125 +92,27 @@ function renderNotificationList(notifications) {
   }).join('');
 }
 
-export function getAuthorizedCrossModules(currentPortal, authStore) {
-  const userPerms = authStore.permissions || [];
-  const role = authStore.role;
-
-  // List of high-level portals / modules that can be granted across roles
-  const crossModules = [
-    {
-      portalKey: 'admin',
-      title: 'User Management',
-      path: '/admin',
-      icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>`,
-      check: () => role === 'admin' || userPerms.some(p => ['system.admin', 'admin.manage_users', 'admin.manage_permissions'].includes(p))
-    },
-    {
-      portalKey: 'coordinator',
-      title: 'Coordinator Workspace',
-      path: '/coordinator',
-      icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>`,
-      check: () => role === 'coordinator' || userPerms.includes('view-coordinator')
-    },
-    {
-      portalKey: 'faculty',
-      title: 'Faculty Portal',
-      path: '/faculty',
-      icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>`,
-      check: () => role === 'faculty' || userPerms.includes('view-faculty')
-    },
-    {
-      portalKey: 'finance',
-      title: 'Finance & Payroll',
-      path: '/finance',
-      icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"></line><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>`,
-      check: () => role === 'finance' || userPerms.some(p => ['view-finance', 'view-finance-readonly', 'view-student-designations'].includes(p))
-    },
-    {
-      portalKey: 'student',
-      title: 'Student Portal',
-      path: '/student',
-      icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 10v6M2 10l10-5 10 5-10 5z"></path><path d="M6 12v5c3 3 9 3 12 0v-5"></path></svg>`,
-      check: () => role === 'student' || userPerms.includes('view-student')
-    },
-    {
-      portalKey: 'design',
-      title: 'Design Studio',
-      path: '/design',
-      icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><path d="m4.93 4.93 4.24 4.24"></path><path d="m14.83 9.17 4.24-4.24"></path><path d="m14.83 14.83 4.24 4.24"></path><path d="m9.17 14.83-4.24 4.24"></path><circle cx="12" cy="12" r="4"></circle></svg>`,
-      check: () => role === 'design_head' || Boolean(authStore.user?.has_design_access) || userPerms.some(p => ['view-design', 'design.create', 'design.review', 'design.approve'].includes(p))
-    },
-    {
-      portalKey: 'director',
-      title: 'Director Workspace',
-      path: '/director',
-      icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect></svg>`,
-      check: () => role === 'director'
-    },
-    {
-      portalKey: 'developer',
-      title: 'Developer Workspace',
-      path: '/developer',
-      icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect></svg>`,
-      check: () => role === 'developer'
-    },
-    {
-      portalKey: 'certificates',
-      title: 'Certificates & Reporting',
-      path: '/certificates',
-      icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="7"></circle><polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88"></polyline></svg>`,
-      check: () => userPerms.some(p => ['view-certificates', 'view-certificates-read'].includes(p)) && currentPortal !== 'student'
-    },
-    {
-      portalKey: 'communication',
-      title: 'Communication',
-      path: '/communication',
-      icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>`,
-      check: () => userPerms.includes('view-communication') && currentPortal !== 'student' && currentPortal !== 'faculty'
-    },
-    {
-      portalKey: 'github',
-      title: 'GitHub Integration',
-      path: '/github',
-      icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"></path></svg>`,
-      check: () => userPerms.includes('view-github') && currentPortal !== 'student'
-    },
-    {
-      portalKey: 'audit-notifications',
-      title: 'System Audit & Alerts',
-      path: '/audit-notifications',
-      icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>`,
-      check: () => userPerms.includes('view-audit-notifications') && currentPortal !== 'developer' && currentPortal !== 'director'
-    }
-  ];
-
-  return crossModules.filter(m => m.portalKey !== currentPortal && m.check());
-}
-
-export function populateSidebarNav(sidebarNav, currentPath, authStore) {
+function populateSidebarNav(sidebarNav, currentPath, authStore) {
   if (!sidebarNav) return;
 
-  const isFaculty = authStore.role === 'faculty' || currentPath.startsWith('/faculty');
-  const isStudent = authStore.role === 'student';
-  const isStudentPortal = currentPath.startsWith('/student');
-  const isDeveloper = authStore.role === 'developer' || currentPath.startsWith('/developer');
-  const isDirector = authStore.role === 'director' || currentPath.startsWith('/director');
-  const isDesignHead = authStore.role === 'design_head' || currentPath.startsWith('/design');
-  const isAdmin = authStore.role === 'admin' || currentPath.startsWith('/admin');
-
+  // Always derive the base portal strictly from the logged-in user's role so clicking
+  // granted cross-module routes never switches or replaces the user's current portal shell.
+  const role = authStore.role || '';
   let targetPortal = 'default';
-  if (isFaculty) {
+  if (role === 'faculty') {
     targetPortal = 'faculty';
-  } else if (isStudent && isStudentPortal) {
+  } else if (role === 'student') {
     targetPortal = 'student';
-  } else if (isAdmin) {
+  } else if (role === 'admin') {
     targetPortal = 'admin';
-  } else if (isDeveloper) {
+  } else if (role === 'developer') {
     targetPortal = 'developer';
-  } else if (isDirector) {
+  } else if (role === 'director') {
     targetPortal = 'director';
-  } else if (isDesignHead) {
+  } else if (role === 'design_head') {
     targetPortal = 'design';
+  } else if (role === 'coordinator') {
+    targetPortal = 'coordinator';
   }
 
   let studentHasDesignAccess = false;
@@ -221,24 +123,28 @@ export function populateSidebarNav(sidebarNav, currentPath, authStore) {
     } catch (_) {}
   }
 
-  const currentPermsHash = (authStore.permissions || []).slice().sort().join(',');
-  const needsStudentRerender = targetPortal === 'student' && (
-    !sidebarNav.querySelector('a[href="/student/work-logs"]') ||
-    sidebarNav.dataset.hasDesignAccess !== String(studentHasDesignAccess)
-  );
+  const extraSections = getExtraWorkspaceSections(authStore);
+  const extraHTML = renderExtraSectionsHTML(extraSections, currentPath);
+  const permSig = JSON.stringify({
+    role,
+    permissions: authStore.permissions || [],
+    modules: authStore.modules || [],
+    hasDesign: studentHasDesignAccess || Boolean(authStore.user?.has_design_access),
+  });
 
-  const needsRerender = sidebarNav.dataset.portal !== targetPortal ||
-    sidebarNav.dataset.permsHash !== currentPermsHash ||
-    needsStudentRerender;
+  const needsRerender =
+    sidebarNav.dataset.portal !== targetPortal ||
+    sidebarNav.dataset.permSig !== permSig ||
+    (targetPortal === 'student' && !sidebarNav.querySelector('a[href="/student/work-logs"]'));
 
   if (needsRerender) {
     sidebarNav.dataset.portal = targetPortal;
-    sidebarNav.dataset.permsHash = currentPermsHash;
+    sidebarNav.dataset.permSig = permSig;
     if (targetPortal === 'student') {
       sidebarNav.dataset.hasDesignAccess = String(studentHasDesignAccess);
       const studentItems = [
         { title: 'Dashboard', path: '/student', icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect></svg>`, perm: 'view-student' },
-        { title: 'My Projects', path: '/student/projects', icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>`, perm: 'view-projects' },
+        { title: 'My Projects', path: '/student/projects', icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>`, anyPerms: ['view-projects', 'project.view_assigned', 'project.view_global'] },
         ...(studentHasDesignAccess ? [{ title: 'Design', path: '/student/design', icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><path d="m4.93 4.93 4.24 4.24"></path><path d="m14.83 9.17 4.24-4.24"></path><path d="m14.83 14.83 4.24 4.24"></path><path d="m9.17 14.83-4.24 4.24"></path><circle cx="12" cy="12" r="4"></circle></svg>`, perm: 'view-design' }] : []),
         { title: 'Progress Reports', path: '/student/reports', icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="9" y1="18" x2="15" y2="18"></line><line x1="10" y1="14" x2="14" y2="14"></line><path d="M21 16V8a2 2 0 0 0-1.95-2H20a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2h.05A2 2 0 0 0 2 8v8a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2z"></path></svg>`, perm: 'view-student' },
         { title: 'Work Logs', path: '/student/work-logs', icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>`, perm: 'view-student' },
@@ -266,6 +172,7 @@ export function populateSidebarNav(sidebarNav, currentPath, authStore) {
             </li>
           `).join('')}
         </ul>
+        ${extraHTML}
       `;
     } else if (targetPortal === 'faculty') {
       const iconProfile = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>`;
@@ -285,7 +192,7 @@ export function populateSidebarNav(sidebarNav, currentPath, authStore) {
         { title: 'Chat', path: '/faculty/chat', icon: iconChat, perm: 'view-communication' },
         { title: 'Students', path: '/faculty/students', icon: iconStudents, anyPerms: ['view-faculty', 'view-student'] },
         { title: 'Assign Module & Task', path: '/faculty/sprints', icon: iconSprints, anyPerms: ['project.module.create', 'project.task.create'] },
-        { title: 'Verify Task', path: '/faculty/verify-tasks', icon: iconVerifyTask, perm: 'project.submission.review' },
+        { title: 'Verify Task', path: '/faculty/verify-tasks', icon: iconVerifyTask, perm: 'view-faculty' },
         { title: 'Meetings', path: '/faculty/meetings', icon: iconMeetings, perm: 'view-communication' },
         { title: 'Report', path: '/faculty/reports', icon: iconReport, perm: 'view-faculty' }
       ];
@@ -308,6 +215,7 @@ export function populateSidebarNav(sidebarNav, currentPath, authStore) {
             </li>
           `).join('')}
         </ul>
+        ${extraHTML}
       `;
     } else if (targetPortal === 'developer') {
       const iconOverview = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect></svg>`;
@@ -320,7 +228,7 @@ export function populateSidebarNav(sidebarNav, currentPath, authStore) {
       const devItems = [
         { title: 'Developer Overview', path: '/developer', icon: iconOverview, perm: 'view-dashboard' },
         { title: 'Projects & Proposals', path: '/developer/projects', icon: iconProjects, anyPerms: ['view-projects', 'project.view_global'] },
-        { title: 'Student Track Roster', path: '/developer/students', icon: iconStudents, perm: 'view-student' },
+        { title: 'Student Track Roster', path: '/developer/students', icon: iconStudents, anyPerms: ['view-dashboard', 'view-student'] },
         { title: 'Client Requirements', path: '/developer/clients', icon: iconClients, anyPerms: ['project.client_requirements.view', 'project.client_requirements.create'] },
         { title: 'Finance & Payroll (Read-Only)', path: '/developer/finance', icon: iconFinance, anyPerms: ['view-finance', 'view-finance-readonly'] },
         { title: 'System Audit Log', path: '/developer/audit', icon: iconAudit, perm: 'view-audit-notifications' }
@@ -347,6 +255,7 @@ export function populateSidebarNav(sidebarNav, currentPath, authStore) {
             </li>
           `).join('')}
         </ul>
+        ${extraHTML}
       `;
     } else if (targetPortal === 'director') {
       const iconOverview = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect></svg>`;
@@ -359,7 +268,7 @@ export function populateSidebarNav(sidebarNav, currentPath, authStore) {
       const directorItems = [
         { title: 'Executive Overview', path: '/director', icon: iconOverview, perm: 'view-dashboard' },
         { title: 'Projects & Proposals', path: '/director/projects', icon: iconProjects, anyPerms: ['view-projects', 'project.view_global'] },
-        { title: 'Student Track Roster', path: '/director/students', icon: iconStudents, perm: 'view-student' },
+        { title: 'Student Track Roster', path: '/director/students', icon: iconStudents, anyPerms: ['view-dashboard', 'view-student'] },
         { title: 'Client Requirements', path: '/director/clients', icon: iconClients, anyPerms: ['project.client_requirements.view', 'project.client_requirements.create'] },
         { title: 'Finance & Payroll (Read-Only)', path: '/director/finance', icon: iconFinance, anyPerms: ['view-finance', 'view-finance-readonly'] },
         { title: 'System Audit Log', path: '/director/audit', icon: iconAudit, perm: 'view-audit-notifications' }
@@ -386,6 +295,7 @@ export function populateSidebarNav(sidebarNav, currentPath, authStore) {
             </li>
           `).join('')}
         </ul>
+        ${extraHTML}
       `;
     } else if (targetPortal === 'design') {
       const iconStudio = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>`;
@@ -421,6 +331,48 @@ export function populateSidebarNav(sidebarNav, currentPath, authStore) {
             </li>
           `).join('')}
         </ul>
+        ${extraHTML}
+      `;
+    } else if (targetPortal === 'coordinator') {
+      const iconOverview = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect></svg>`;
+      const iconProjects = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>`;
+      const iconStudents = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>`;
+      const iconMeetings = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>`;
+      const iconCerts = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="7"></circle><polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88"></polyline></svg>`;
+      const iconReports = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>`;
+      const iconFinance = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"></line><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>`;
+      const iconNotifications = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>`;
+
+      const coordinatorItems = [
+        { title: 'Coordinator Overview', path: '/coordinator', icon: iconOverview, perm: 'view-coordinator' },
+        { title: 'Projects', path: '/coordinator/projects', icon: iconProjects, anyPerms: ['view-projects', 'project.view_global', 'project.view_assigned', 'view-coordinator'] },
+        { title: 'Students', path: '/coordinator/students', icon: iconStudents, anyPerms: ['view-student', 'view-coordinator'] },
+        { title: 'Meetings', path: '/coordinator/meetings', icon: iconMeetings, anyPerms: ['view-communication', 'view-coordinator'] },
+        { title: 'Certificates', path: '/coordinator/certificates', icon: iconCerts, anyPerms: ['view-certificates', 'view-certificates-read'] },
+        { title: 'Reports', path: '/coordinator/reports', icon: iconReports, perm: 'view-coordinator' },
+        { title: 'Finance', path: '/coordinator/finance', icon: iconFinance, anyPerms: ['view-finance', 'view-finance-readonly'] },
+        { title: 'Notifications', path: '/coordinator/notifications', icon: iconNotifications, perm: 'view-coordinator' }
+      ];
+
+      const userPerms = authStore.permissions || [];
+      const visibleCoordItems = coordinatorItems.filter(item => {
+        if (item.perm) return userPerms.includes(item.perm);
+        if (item.anyPerms) return item.anyPerms.some(p => userPerms.includes(p));
+        return true;
+      });
+
+      sidebarNav.innerHTML = `
+        <ul>
+          ${visibleCoordItems.map(item => `
+            <li>
+              <a href="${item.path}">
+                ${item.icon}
+                <span>${item.title}</span>
+              </a>
+            </li>
+          `).join('')}
+        </ul>
+        ${extraHTML}
       `;
     } else if (targetPortal === 'admin') {
       const iconUsers = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>`;
@@ -452,6 +404,7 @@ export function populateSidebarNav(sidebarNav, currentPath, authStore) {
             </li>
           `).join('')}
         </ul>
+        ${extraHTML}
       `;
     } else {
       const iconsMap = {
@@ -471,21 +424,22 @@ export function populateSidebarNav(sidebarNav, currentPath, authStore) {
 
       const userAllowedModules = authStore.modules || [];
       const userPermissions = authStore.permissions || [];
+      const expandedKeys = new Set(extraSections.map(s => s.key));
       const availableModules = modules.filter(m => {
         if (!m.sidebar) return false;
-        const hasPerm = m.requiredAnyPermissions && Array.isArray(m.requiredAnyPermissions) && m.requiredAnyPermissions.some(p => userPermissions.includes(p));
-        const hasAdminPerm = m.name === 'admin' && (authStore.role === 'admin' || userPermissions.includes('admin.manage_users') || userPermissions.includes('system.admin'));
-        const hasRole = !m.allowedRoles || m.allowedRoles.includes(authStore.role);
-        const hasMod = userAllowedModules.includes(m.name);
-        
-        if (hasPerm || hasAdminPerm) return true;
-        if (!hasMod) return false;
-        if (!hasRole) return false;
+        if (expandedKeys.has(m.name)) return false;
+        if (!userAllowedModules.includes(m.name)) return false;
+        if (m.allowedRoles && !m.allowedRoles.includes(authStore.role)) return false;
+        if (m.requiredAnyPermissions && Array.isArray(m.requiredAnyPermissions)) {
+          if (!m.requiredAnyPermissions.some(p => userPermissions.includes(p))) {
+            return false;
+          }
+        }
         return true;
       });
 
       const navLinksHTML = availableModules.map(mod => {
-        const isActive = currentPath.startsWith(mod.path);
+        const isActive = isSidebarLinkActive(mod.path, currentPath);
         const iconSvg = iconsMap[mod.icon] || iconsMap.IconDashboard;
         return `
           <li>
@@ -497,29 +451,7 @@ export function populateSidebarNav(sidebarNav, currentPath, authStore) {
         `;
       }).join('');
 
-      sidebarNav.innerHTML = `<ul>${navLinksHTML}</ul>`;
-    }
-
-    if (targetPortal !== 'default') {
-      const crossItems = getAuthorizedCrossModules(targetPortal, authStore);
-      if (crossItems.length > 0) {
-        const crossHtml = `
-          <div class="sidebar-section-title" style="padding: 0.85rem 1.25rem 0.35rem; font-size: 0.68rem; font-weight: 700; color: #9ca3af; text-transform: uppercase; letter-spacing: 0.05em; border-top: 1px solid rgba(255,255,255,0.06); margin-top: 0.5rem;">
-            Authorized Modules
-          </div>
-          <ul class="cross-portal-nav">
-            ${crossItems.map(item => `
-              <li>
-                <a href="${item.path}">
-                  ${item.icon}
-                  <span>${item.title}</span>
-                </a>
-              </li>
-            `).join('')}
-          </ul>
-        `;
-        sidebarNav.insertAdjacentHTML('beforeend', crossHtml);
-      }
+      sidebarNav.innerHTML = `<ul>${navLinksHTML}</ul>${extraHTML}`;
     }
   }
 
@@ -528,16 +460,10 @@ export function populateSidebarNav(sidebarNav, currentPath, authStore) {
     const href = a.getAttribute('href');
     if (href) {
       let isActive = false;
-      if (href === '/faculty' || href === '/developer' || href === '/director' || href === '/student' || href === '/' || href === '/dashboard' || href === '/admin' || href === '/coordinator' || href === '/finance' || href === '/design') {
-        isActive = currentPath === href || currentPath === href + '/';
-      } else if (href === '/faculty/profile') {
+      if (href === '/faculty/profile') {
         isActive = currentPath === '/faculty/profile' || currentPath.startsWith('/faculty/profile/') || currentPath === '/profile' || currentPath.startsWith('/profile/');
       } else {
-        isActive = currentPath === href || currentPath.startsWith(href + '/') ||
-          (href === '/projects' && (currentPath.startsWith('/projects') || currentPath.startsWith('/admin/projects'))) ||
-          (href === '/admin/students' && (currentPath.startsWith('/admin/students') || currentPath.startsWith('/director/students'))) ||
-          (href.startsWith('/developer/') && currentPath.startsWith(href.replace('/developer', '/dashboard'))) ||
-          (href.startsWith('/director/') && currentPath.startsWith(href.replace('/director', '/dashboard')));
+        isActive = isSidebarLinkActive(href, currentPath);
       }
       if (isActive) {
         a.classList.add('active');
@@ -549,10 +475,39 @@ export function populateSidebarNav(sidebarNav, currentPath, authStore) {
 }
 
 export function updateSidebar(currentPath) {
-  const sidebarNav = document.querySelector('.sidebar-nav');
-  if (!sidebarNav) return;
   const authStore = useAuthStore();
-  populateSidebarNav(sidebarNav, currentPath, authStore);
+  const sidebarNav = document.querySelector('.sidebar-nav');
+  if (sidebarNav) {
+    populateSidebarNav(sidebarNav, currentPath, authStore);
+  }
+
+  // Sync extra granted sections inside standalone Design/Finance shells when active for native roles
+  const standaloneNav = document.querySelector('.design-sidebar-nav, .finance-sidebar-nav');
+  if (standaloneNav) {
+    let extraContainer = standaloneNav.querySelector('#extra-workspace-sections');
+    if (!extraContainer) {
+      extraContainer = document.createElement('div');
+      extraContainer.id = 'extra-workspace-sections';
+      standaloneNav.appendChild(extraContainer);
+    }
+    const extraHTML = renderExtraSectionsHTML(getExtraWorkspaceSections(authStore), currentPath);
+    if (extraContainer.dataset.renderedHtml !== extraHTML) {
+      extraContainer.dataset.renderedHtml = extraHTML;
+      extraContainer.innerHTML = extraHTML;
+    }
+    standaloneNav.querySelectorAll('a').forEach(a => {
+      const href = a.getAttribute('href');
+      if (href) {
+        a.classList.toggle('active', isSidebarLinkActive(href, currentPath));
+      }
+    });
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.__rlabzOnPermissionsUpdated = () => {
+    updateSidebar(window.location.pathname);
+  };
 }
 
 
@@ -613,12 +568,12 @@ export async function DashboardLayout(contentChild, route, router) {
   const currentPath = window.location.pathname;
 
   const wrapper = document.createElement('div');
-  const isStudentPortal = currentPath.startsWith('/student');
+  const isStudent = authStore.role === 'student';
+  const isStudentPortal = isStudent && (currentPath.startsWith('/student') || currentPath.startsWith('/projects'));
   wrapper.className = `dashboard-layout animate-fade-in${isStudentPortal ? ' student-layout' : ''}`;
 
   const user = authStore.user;
-  const isStudent = authStore.role === 'student';
-  const isFacultyUser = authStore.role === 'faculty' || currentPath.startsWith('/faculty');
+  const isFacultyUser = authStore.role === 'faculty';
   const studentIdentifier = user ? (user.id || user.email || user.username || user.name) : null;
   const studentPhoto = (isStudent && studentIdentifier)
     ? (localStorage.getItem(`student_profile_photo_${String(studentIdentifier).toLowerCase().trim()}`) || user?.avatar || null)
@@ -636,9 +591,9 @@ export async function DashboardLayout(contentChild, route, router) {
   const course = user?.course || (isStudent ? 'MCA' : null);
   const semester = user?.semester_text || (user?.semester ? `${user.semester}th Semester` : (isStudent ? '2nd Year / 3rd Semester' : null));
 
-  const isDeveloperUser = authStore.role === 'developer' || currentPath.startsWith('/developer') || (route.name && route.name.includes('developer'));
-  const isDirectorUser = authStore.role === 'director' || currentPath.startsWith('/director') || (route.name && route.name.includes('director'));
-  const isDesignUser = authStore.role === 'design_head' || currentPath.startsWith('/design') || (route.name && route.name.includes('design'));
+  const isDeveloperUser = authStore.role === 'developer';
+  const isDirectorUser = authStore.role === 'director';
+  const isDesignUser = authStore.role === 'design_head';
   const isProfilePage = currentPath.startsWith('/profile') || route.name === 'user-profile';
 
   let topbarTitle = 'RLABZ ERP';
@@ -928,7 +883,8 @@ export async function DashboardLayout(contentChild, route, router) {
   // (same roleâ†’route mapping AuthController::respondWithToken() already
   // sends down as `user.defaultRoute`), never a generic/other-role page.
   const ROLE_HOME_ROUTES = {
-    director: '/dashboard',
+    director: '/director',
+    developer: '/developer',
     coordinator: '/coordinator',
     finance: '/finance',
     faculty: '/faculty',
@@ -1018,30 +974,6 @@ export async function DashboardLayout(contentChild, route, router) {
           user.name = p.name || user.name;
           user.department = p.department || user.department;
           if (p.designation) user.designation = p.designation;
-          
-          if (Array.isArray(p.permissions)) {
-            const currentPermsStr = JSON.stringify(authStore.permissions || []);
-            const newPermsStr = JSON.stringify(p.permissions);
-            if (currentPermsStr !== newPermsStr) {
-              user.permissions = p.permissions;
-              authStore.user.permissions = p.permissions;
-              if (p.modules) {
-                user.modules = p.modules;
-                authStore.user.modules = p.modules;
-              }
-              if (p.has_design_access !== undefined) {
-                user.has_design_access = p.has_design_access;
-                authStore.user.has_design_access = p.has_design_access;
-              }
-              invalidateRouteCache();
-              const sidebar = wrapper.querySelector('.sidebar-nav');
-              if (sidebar) {
-                delete sidebar.dataset.portal;
-                delete sidebar.dataset.permsHash;
-                populateSidebarNav(sidebar, window.location.pathname, authStore);
-              }
-            }
-          }
           localStorage.setItem('user', JSON.stringify(user));
         }
 

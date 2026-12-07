@@ -2,6 +2,8 @@ import { authStore } from '@/core/stores/auth.js';
 import { showFacultySuccessPopup } from '@/modules/faculty/facultyPopup.js';
 import { API_BASE } from '@/core/config/api.js';
 import html2pdf from 'html2pdf.js';
+import '../project.css';
+import { normalizeProjectForView, exportProjectHistoryToPDF } from '../utils/projectDossierExport.js';
 
 export async function ProjectDetails(route, router) {
   const container = document.createElement('div');
@@ -10,19 +12,45 @@ export async function ProjectDetails(route, router) {
   const projectId = route.params.id;
   const permissions = authStore.permissions || [];
   const role = authStore.role || 'student'; // default safely
+  const currentUser = authStore.user || {};
+  const isStudent = role === 'student';
 
   // Helper to determine if permissions allow actions
   const canViewAssignments = role === 'director' || role === 'coordinator' || role === 'developer';
+  const canViewTeamTab = canViewAssignments || permissions.includes('project.team.view') || permissions.includes('project.view_assigned') || isStudent;
+  const canViewFinanceTab = role !== 'faculty' && (!isStudent || permissions.includes('view-finance') || permissions.includes('view-finance-readonly'));
+  const canSeeBudget = !isStudent || permissions.includes('view-finance') || permissions.includes('view-finance-readonly');
+  const canExportDossier = isStudent || permissions.includes('project.history.view');
+  const canUpdateOwnTaskStatus = isStudent && permissions.includes('project.task.update');
   const canCreateTask = (permissions.includes('project.task.create') || role === 'faculty' || role === 'coordinator' || role === 'developer') && role !== 'director' && role !== 'admin';
   const canCreateModule = (permissions.includes('project.module.create') || role === 'faculty' || role === 'coordinator' || role === 'developer') && role !== 'director' && role !== 'admin';
+  const canReviewProposal = role === 'developer';
+  const isCoordinator = role === 'coordinator';
+  const canStartProject = role === 'developer' || isCoordinator;
+  const canCloseProject = (permissions.includes('project.close') || role === 'developer' || isCoordinator) && role !== 'director';
+  const canAssignFacultyForm = (role === 'developer' || (!isCoordinator && permissions.includes('project.assign_faculty'))) && role !== 'director';
+  const canAssignStudentsForm = (permissions.includes('project.assign_students') || role === 'developer' || isCoordinator) && role !== 'director';
+  const canManageRequirements = (permissions.includes('project.client_requirements.create') || role === 'developer' || isCoordinator) && role !== 'director';
   
+  const getDetailModalHost = () => {
+    let host = document.getElementById('proj-details-viewport-modal-host');
+    if (!host) {
+      host = document.createElement('div');
+      host.id = 'proj-details-viewport-modal-host';
+      document.body.appendChild(host);
+    }
+    return host;
+  };
+  const staleDetailModal = document.getElementById('proj-details-viewport-modal-host');
+  if (staleDetailModal) staleDetailModal.innerHTML = '';
+
   container.innerHTML = `
-    <div class="page-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+    <div class="page-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.75rem;">
       <div>
         <h1 id="project-title" style="font-size: 2rem; margin-bottom: 0.5rem;">Loading Project...</h1>
         <p style="color: var(--text-muted);">View detailed project information and manage assignments.</p>
       </div>
-      <div style="display: flex; align-items: center; gap: 0.75rem;">
+      <div style="display: flex; align-items: center; gap: 0.65rem; flex-wrap: wrap;">
         <a id="btn-project-drive-link" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-outline shadow-hover" style="display: none; align-items: center; gap: 0.45rem; border-color: #2563eb; color: #2563eb; font-weight: 600; padding: 0.45rem 0.95rem; text-decoration: none; border-radius: 8px;">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
@@ -30,7 +58,10 @@ export async function ProjectDetails(route, router) {
           <span>Open Project Drive</span>
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
         </a>
-        ${permissions.includes('project.close') && role !== 'director' ? '<button class="btn btn-warning shadow-hover" id="btn-close-project" style="display:none;"><i class="fa fa-times-circle" style="margin-right: 0.5rem;"></i>Close Project</button>' : ''}
+        ${canExportDossier ? '<button type="button" id="btn-download-project-dossier" class="btn btn-sm btn-outline shadow-hover" style="display: none; align-items: center; gap: 0.4rem; font-weight: 600;"><span>Download Dossier (PDF)</span></button>' : ''}
+        ${canReviewProposal ? '<button type="button" class="btn btn-primary shadow-hover" id="btn-accept-proposal" style="display:none;">Accept Proposal</button><button type="button" class="btn btn-outline shadow-hover" id="btn-reject-proposal" style="display:none; border-color:#dc2626; color:#dc2626;">Reject Proposal</button>' : ''}
+        ${canStartProject ? '<button type="button" class="btn btn-primary shadow-hover" id="btn-start-project" style="display:none;">Start Project</button>' : ''}
+        ${canCloseProject ? '<button class="btn btn-warning shadow-hover" id="btn-close-project" style="display:none;"><i class="fa fa-times-circle" style="margin-right: 0.5rem;"></i>Close Project</button>' : ''}
         <button id="btn-back" class="btn-back-nav" title="Return to Projects">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
             <line x1="19" y1="12" x2="5" y2="12"></line>
@@ -58,12 +89,12 @@ export async function ProjectDetails(route, router) {
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 11 12 14 22 4"></polyline><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg>
         <span>Tasks</span>
       </button>
-      ${canViewAssignments ? `
+      ${canViewTeamTab ? `
       <button class="project-tab-btn" data-tab="assignments">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
         <span>Team</span>
       </button>` : ''}
-      ${role !== 'faculty' ? `
+      ${canViewFinanceTab ? `
       <button class="project-tab-btn" data-tab="finance">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"></path><path d="M12 18V6"></path></svg>
         <span>Finance</span>
@@ -126,6 +157,7 @@ export async function ProjectDetails(route, router) {
               </div>
             </div>
 
+            ${canSeeBudget ? `
             <div class="project-info-tile">
               <div class="project-info-icon-box teal">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"></path><path d="M12 18V6"></path></svg>
@@ -133,6 +165,16 @@ export async function ProjectDetails(route, router) {
               <div class="project-info-text">
                 <span class="project-info-label">Budget</span>
                 <span class="project-info-val">₹<span id="val-budget">0.00</span></span>
+              </div>
+            </div>` : ''}
+
+            <div class="project-info-tile">
+              <div class="project-info-icon-box" style="background: rgba(2, 132, 199, 0.1); color: #0284c7;">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
+              </div>
+              <div class="project-info-text">
+                <span class="project-info-label">Faculty Supervisor</span>
+                <span class="project-info-val" id="val-faculty" style="color: #0284c7;">-</span>
               </div>
             </div>
 
@@ -152,6 +194,18 @@ export async function ProjectDetails(route, router) {
                   <span id="val-drive-none" style="display: none; color: var(--text-muted); font-size: 0.88rem;">Not configured</span>
                 </span>
               </div>
+            </div>
+          </div>
+
+          <!-- Scope & Overall Completion Cards -->
+          <div class="project-section-card" style="text-align: left; margin-bottom: 1.5rem;">
+            <div class="project-section-header" style="display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; margin-bottom: 0.75rem;">
+              <span style="font-size: 1.05rem; font-weight: 700; color: var(--text-main, #0f172a);">Project Scope &amp; Deliverables</span>
+              <span id="overview-completion-pct" style="font-size: 0.9rem; font-weight: 800; color: var(--primary);">0%</span>
+            </div>
+            <p id="val-desc" style="margin: 0 0 0.9rem; font-size: 0.9rem; color: var(--text-muted); line-height: 1.55; white-space: pre-wrap;">Loading deliverables...</p>
+            <div style="width: 100%; height: 8px; background: var(--border-subtle, #e2e8f0); border-radius: 9999px; overflow: hidden;">
+              <div id="overview-completion-bar" style="width: 0%; height: 100%; background: var(--primary, #059669); border-radius: 9999px; transition: width 0.35s ease;"></div>
             </div>
           </div>
 
@@ -185,13 +239,24 @@ export async function ProjectDetails(route, router) {
           </div>
 
           <!-- Card 3: Students Working in Project Card -->
-          <div class="project-section-card" style="text-align: left;">
+          <div class="project-section-card" style="text-align: left; margin-bottom: 1.5rem;">
             <div class="project-section-header" style="display: flex; align-items: center; justify-content: flex-start; gap: 0.6rem; text-align: left;">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: #7c3aed; flex-shrink: 0;"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
               <span style="text-align: left;">Assigned Development Team</span>
             </div>
             <div id="overview-students-list" style="display: flex; flex-wrap: wrap; gap: 0.75rem; justify-content: flex-start; text-align: left;">
               <p style="color: var(--text-muted); font-size: 0.9rem; margin: 0; font-style: italic; text-align: left;">Loading students...</p>
+            </div>
+          </div>
+
+          <!-- Card 4: Project Certificates Card -->
+          <div class="project-section-card" id="overview-certificates-card" style="text-align: left;">
+            <div class="project-section-header" style="display: flex; align-items: center; justify-content: flex-start; gap: 0.6rem; text-align: left; margin-bottom: 1rem;">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: #059669; flex-shrink: 0;"><circle cx="12" cy="8" r="7"></circle><polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88"></polyline></svg>
+              <span style="text-align: left;">Issued Certificates</span>
+            </div>
+            <div id="overview-certificates-list" style="display: flex; flex-direction: column; gap: 0.6rem; text-align: left;">
+              <p style="color: var(--text-muted); font-size: 0.88rem; margin: 0; font-style: italic;">No certificates issued for this project yet.</p>
             </div>
           </div>
         </div>
@@ -336,7 +401,7 @@ export async function ProjectDetails(route, router) {
                   <th style="padding: 1rem 1.25rem; font-size: 0.8rem; text-transform: uppercase; color: var(--text-muted); min-width: 250px;">TASK & MODULE</th>
                   <th style="padding: 1rem 1.25rem; font-size: 0.8rem; text-transform: uppercase; color: var(--text-muted);">ASSIGNEE</th>
                   <th style="padding: 1rem 1.25rem; font-size: 0.8rem; text-transform: uppercase; color: var(--text-muted);">STATUS</th>
-                  ${role === 'faculty' || role === 'coordinator' || role === 'developer' ? `<th style="padding: 1rem 1.25rem; font-size: 0.8rem; text-transform: uppercase; color: var(--text-muted); text-align: right;">ACTIONS</th>` : ''}
+                  ${role === 'faculty' || role === 'coordinator' || role === 'developer' || canUpdateOwnTaskStatus ? `<th style="padding: 1rem 1.25rem; font-size: 0.8rem; text-transform: uppercase; color: var(--text-muted); text-align: right;">ACTIONS</th>` : ''}
                 </tr>
               </thead>
               <tbody id="all-tasks-table-body">
@@ -350,7 +415,7 @@ export async function ProjectDetails(route, router) {
       <!-- ASSIGNMENTS TAB -->
       <div id="tab-assignments" class="tab-content" style="display: none;">
         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.5rem;">
-          ${permissions.includes('project.assign_faculty') && role !== 'director' ? `
+          ${canAssignFacultyForm ? `
           <div class="card-panel">
             <h3 style="margin-bottom: 1.25rem; font-size: 1.2rem;">Assign Faculty</h3>
             <form id="form-assign-faculty" style="display: flex; flex-direction: column; gap: 1rem;">
@@ -365,16 +430,30 @@ export async function ProjectDetails(route, router) {
           </div>
           ` : ''}
           
-          ${permissions.includes('project.assign_students') ? `
+          ${canAssignStudentsForm ? `
           <div class="card-panel">
             <h3 style="margin-bottom: 1.25rem; font-size: 1.2rem;">Assign Student</h3>
             <form id="form-assign-student" style="display: flex; flex-direction: column; gap: 1rem;">
               <div class="autocomplete-container">
-                <input type="text" id="student-search" placeholder="Type student name..." class="premium-input app-search-input" autocomplete="off" />
+                <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:0.3rem;">Search Eligible Student</label>
+                <input type="text" id="student-search" placeholder="Click or type student name / email..." class="premium-input app-search-input" autocomplete="off" />
                 <input type="hidden" name="student_id" id="student-id" required />
                 <div id="student-results" class="autocomplete-results"></div>
               </div>
-              <input type="text" name="designation" placeholder="Designation (optional)" class="premium-input" />
+              <div id="student-current-projects-preview" style="display:none; padding:0.75rem 0.9rem; border:1px solid var(--border-color); border-radius:8px; background:var(--bg-surface); font-size:0.82rem;"></div>
+              <div>
+                <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:0.3rem;">Track Role</label>
+                <select name="role" id="assign-student-role" class="premium-input" required>
+                  <option value="nova">Nova</option>
+                  <option value="orbit">Orbit</option>
+                  <option value="spark">Spark</option>
+                </select>
+                <small id="assign-role-lock-hint" style="display:none; color:#0284c7; font-size:0.76rem; margin-top:0.25rem;"></small>
+              </div>
+              <div>
+                <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:0.3rem;">Assigned Date</label>
+                <input type="date" name="assigned_date" id="assign-student-date" class="premium-input" />
+              </div>
               <button type="submit" class="btn btn-primary shadow-hover" style="align-self: flex-start; padding: 0.6rem 1.5rem;">Assign Student</button>
             </form>
             <p id="msg-student" style="margin-top: 1rem; font-size: 0.95rem; font-weight: 500;"></p>
@@ -383,7 +462,7 @@ export async function ProjectDetails(route, router) {
         </div>
       </div>
 
-      ${role !== 'faculty' ? `
+      ${canViewFinanceTab ? `
       <!-- FINANCE TAB -->
       <div id="tab-finance" class="tab-content" style="display: none;">
         <div class="card-panel">
@@ -438,7 +517,15 @@ export async function ProjectDetails(route, router) {
           </div>
 
           <div>
-            <h4 style="margin-bottom: 1rem; font-size: 1rem; font-weight: 700;">Documented Client Requirements</h4>
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem; margin-bottom: 1rem;">
+              <h4 style="margin: 0; font-size: 1rem; font-weight: 700;">Documented Client Requirements</h4>
+              ${canManageRequirements ? `
+                <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+                  <button type="button" id="btn-open-add-req" class="btn btn-sm btn-primary">+ Add Requirement</button>
+                  <button type="button" id="btn-open-change-req" class="btn btn-sm btn-outline">Change Requirement</button>
+                </div>
+              ` : ''}
+            </div>
             <div id="client-requirements-list" style="display: flex; flex-direction: column; gap: 0.75rem;">
               <div class="spinner" style="border-top-color: var(--primary); margin: 20px auto; display: block; width: 24px; height: 24px;"></div>
             </div>
@@ -649,7 +736,7 @@ export async function ProjectDetails(route, router) {
       const pathParts = route.path.split('/').filter(Boolean);
       pathParts.pop(); 
       const basePath = '/' + pathParts.join('/');
-      router.push(basePath || (authStore.role === 'faculty' ? '/faculty/projects' : '/dashboard/projects'));
+      router.push(basePath || (authStore.role === 'student' ? '/student/projects' : (authStore.role === 'faculty' ? '/faculty/projects' : (authStore.role === 'developer' ? '/developer/projects' : '/director/projects'))));
     });
   }
 
@@ -769,7 +856,8 @@ export async function ProjectDetails(route, router) {
         statusSpan.textContent = p.status || 'N/A';
         statusSpan.className = `status-badge ${p.status || 'active'}`;
         
-        container.querySelector('#val-budget').textContent = p.budget || '0.00';
+        const budgetEl = container.querySelector('#val-budget');
+        if (budgetEl) budgetEl.textContent = p.budget || '0.00';
 
         const formatTimelineDate = (val) => {
           if (!val) return 'N/A';
@@ -858,7 +946,7 @@ export async function ProjectDetails(route, router) {
           let totalHoursLogged = 0;
           let behindModules = [];
           try {
-            const wlRes = await fetch(`${API_BASE}/faculty/projects/${projectId}/work-logs`, {
+            const wlRes = await fetch(`${API_BASE}/projects/${projectId}/work-logs`, {
               headers: { 'Authorization': 'Bearer ' + token }
             });
             if (wlRes.ok) {
@@ -984,6 +1072,32 @@ export async function ProjectDetails(route, router) {
             overviewStudentsContainer.innerHTML = '<p style="color: var(--text-muted); font-size: 0.9rem; margin: 0; font-style: italic;">No students currently assigned to this project.</p>';
           }
         }
+
+        const certsListEl = container.querySelector('#overview-certificates-list');
+        if (certsListEl) {
+          const certs = Array.isArray(p.certificates) ? p.certificates : [];
+          if (certs.length > 0) {
+            certsListEl.innerHTML = certs.map(c => {
+              const stuName = c.student?.name || c.student_name || 'Student';
+              const modName = c.module?.module_name || c.module_name || '';
+              const certNo = c.certificate_number ? ` • #${c.certificate_number}` : '';
+              const issuedDate = c.issue_date ? String(c.issue_date).slice(0, 10) : '';
+              return `
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; padding:0.75rem 1rem; border:1px solid var(--border-color); border-radius:8px; background:var(--surface-card);">
+                  <div>
+                    <strong style="font-size:0.9rem; color:var(--text-main);">${stuName}</strong>
+                    <span style="font-size:0.78rem; color:#059669; font-weight:700; margin-left:0.4rem;">${certNo}</span>
+                    ${c.description ? `<div style="font-size:0.82rem; color:var(--text-muted); margin-top:0.2rem;">${c.description}</div>` : ''}
+                    ${modName ? `<div style="font-size:0.76rem; color:#0284c7; margin-top:0.15rem;">Module: ${modName}</div>` : ''}
+                  </div>
+                  ${issuedDate ? `<span style="font-size:0.78rem; color:var(--text-muted); font-weight:600;">Issued: ${issuedDate}</span>` : ''}
+                </div>
+              `;
+            }).join('');
+          } else {
+            certsListEl.innerHTML = '<p style="color: var(--text-muted); font-size: 0.88rem; margin: 0; font-style: italic;">No certificates issued for this project yet.</p>';
+          }
+        }
         
         // Render GitHub repo if present
         if (p.github_repository) {
@@ -992,7 +1106,71 @@ export async function ProjectDetails(route, router) {
         
         container.querySelector('#project-info').style.display = 'block';
 
-        // Render current assignments
+        // Populate Overview Completion Gauge & Export Dossier button
+        const normalizedProj = normalizeProjectForView(p, currentUser);
+        const compPctEl = container.querySelector('#overview-completion-pct');
+        const compBarEl = container.querySelector('#overview-completion-bar');
+        if (compPctEl) compPctEl.textContent = `${normalizedProj.progress}%`;
+        if (compBarEl) compBarEl.style.width = `${normalizedProj.progress}%`;
+
+        const btnDossier = container.querySelector('#btn-download-project-dossier');
+        if (btnDossier && canExportDossier) {
+          btnDossier.style.display = 'inline-flex';
+          btnDossier.onclick = () => {
+            exportProjectHistoryToPDF([p], currentUser, `Project Dossier: ${normalizedProj.title}`);
+          };
+        }
+
+        // Render Team Roster & Assignments
+        if (canViewTeamTab) {
+          const tabAssignments = container.querySelector('#tab-assignments > div');
+          if (tabAssignments) {
+            let rosterPanel = container.querySelector('#team-roster-panel');
+            if (!rosterPanel) {
+              rosterPanel = document.createElement('div');
+              rosterPanel.id = 'team-roster-panel';
+              rosterPanel.className = 'card-panel';
+              rosterPanel.style.gridColumn = '1 / -1';
+              tabAssignments.prepend(rosterPanel);
+            }
+            const members = normalizedProj.membersList || [];
+            const cardsHtml = members.length > 0
+              ? members.map((m) => {
+                  const initial = (m.name || 'U').charAt(0).toUpperCase();
+                  const avatarBg = m.isTeamLead
+                    ? 'background: linear-gradient(135deg, #d97706 0%, #b45309 100%);'
+                    : (String(m.role || '').toLowerCase().includes('design')
+                      ? 'background: linear-gradient(135deg, #8b5cf6 0%, #6d28d9 100%);'
+                      : '');
+                  return `
+                    <div class="proj-member-card ${m.isCurrentUser ? 'is-current-user' : ''}">
+                      <div style="display:flex; gap:4px; flex-wrap:wrap; justify-content:center; min-height:20px;">
+                        ${m.isTeamLead ? '<span class="proj-tag-lead">★ Team Lead</span>' : ''}
+                        ${m.isCurrentUser ? '<span class="proj-tag-you">You</span>' : ''}
+                      </div>
+                      <div class="proj-member-avatar-lg" style="${avatarBg}">${initial}</div>
+                      <div style="font-weight:800; color:var(--text-primary); font-size:1rem;">${m.name}</div>
+                      <div style="font-size:0.78rem; color:#0284c7; font-weight:700;">${m.designation} Track</div>
+                      <div style="font-size:0.8rem; color:var(--text-muted); font-weight:600;">${m.roleDisplay}</div>
+                    </div>
+                  `;
+                }).join('')
+              : '<p style="color:var(--text-muted); margin:0;">No student members assigned yet.</p>';
+
+            rosterPanel.innerHTML = `
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem; margin-bottom:1.1rem;">
+                <div>
+                  <h3 style="margin:0; font-size:1.15rem;">Development Team &amp; Supervision</h3>
+                  <p style="margin:3px 0 0; font-size:0.82rem; color:var(--text-muted);">Faculty Mentor: <strong style="color:#0284c7;">${normalizedProj.faculty}</strong></p>
+                </div>
+                <span class="student-badge student-badge-info">${members.length} Member${members.length === 1 ? '' : 's'}</span>
+              </div>
+              <div class="proj-team-grid">${cardsHtml}</div>
+            `;
+          }
+        }
+
+        // Render current assignments (admin/coordinator/director/developer management lists)
         if (canViewAssignments) {
           const tabAssignments = container.querySelector('#tab-assignments > div');
           if (tabAssignments) {
@@ -1022,14 +1200,40 @@ export async function ProjectDetails(route, router) {
             }
             const sListContainer = studentList.querySelector('.list-container');
             sListContainer.innerHTML = (p.students && p.students.length > 0) ? p.students.map(s => `
-              <div style="display:flex; justify-content:space-between; align-items:center; padding: 0.75rem; border: 1px solid var(--border-color); border-radius: 6px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; padding: 0.75rem; border: 1px solid var(--border-color); border-radius: 6px;">
                 <div>
                   <strong>${s.name}</strong> 
-                  <span class="status-badge" style="margin-left: 0.5rem; font-size: 0.75rem;">${(s.pivot.role || 'Member').replace('_', ' ')}</span>
+                  <span class="status-badge" style="margin-left: 0.5rem; font-size: 0.75rem;">${(s.pivot?.role || 'Member').replace('_', ' ').toUpperCase()}</span>
                 </div>
-                <span style="font-size: 0.85rem; color: var(--text-muted);">Assigned: ${s.pivot.assigned_date || 'N/A'}</span>
+                <div style="display:flex; align-items:center; gap:0.75rem;">
+                  <span style="font-size: 0.85rem; color: var(--text-muted);">Assigned: ${s.pivot?.assigned_date ? String(s.pivot.assigned_date).slice(0, 10) : 'N/A'}</span>
+                  ${canAssignStudentsForm ? `<button type="button" class="btn btn-sm btn-outline btn-remove-student" data-student-id="${s.id}" data-student-name="${s.name}" style="border-color:#dc2626; color:#dc2626; font-size:0.75rem; padding:0.2rem 0.6rem;">Remove</button>` : ''}
+                </div>
               </div>
             `).join('') : '<p style="color:var(--text-muted);">No students assigned yet.</p>';
+
+            if (canAssignStudentsForm) {
+              sListContainer.querySelectorAll('.btn-remove-student').forEach(btn => {
+                btn.addEventListener('click', async () => {
+                  const sid = btn.getAttribute('data-student-id');
+                  const sname = btn.getAttribute('data-student-name') || 'this student';
+                  if (!confirm(`Remove ${sname} from this project?`)) return;
+                  try {
+                    const token = localStorage.getItem('token');
+                    const res = await fetch(`${API_BASE}/projects/${projectId}/students/${sid}`, {
+                      method: 'DELETE',
+                      headers: { 'Authorization': 'Bearer ' + token }
+                    });
+                    const body = await res.json().catch(() => ({}));
+                    if (!res.ok) throw new Error(body.error || body.message || 'Failed to remove student');
+                    eligibleStudentsCache = null;
+                    await loadProject();
+                  } catch (err) {
+                    alert(err.message || 'Failed to remove student');
+                  }
+                });
+              });
+            }
           }
         }
         
@@ -1118,6 +1322,36 @@ export async function ProjectDetails(route, router) {
                   <div style="font-size: 0.85rem; color: var(--text-muted, var(--text-muted));">
                     Completed Tasks: <strong style="color: var(--primary);">${completedCount} Tasks</strong>
                   </div>
+                </div>
+
+                <div style="margin-top: 1.35rem; padding-top: 1.15rem; border-top: 1px solid var(--border-color, var(--border-subtle));">
+                  <h3 style="font-size: 0.82rem; font-weight: 700; text-transform: uppercase; color: var(--text-muted); letter-spacing: 0.05em; margin: 0 0 0.75rem;">
+                    Tasks in ${modTitle}
+                  </h3>
+                  ${modTasks.length > 0 ? `
+                    <div style="display: flex; flex-direction: column; gap: 0.55rem; max-height: 300px; overflow-y: auto;">
+                      ${modTasks.map((t) => {
+                        const tAssignee = t.assignee?.name || t.assigned_to_name || (typeof t.assignee === 'string' ? t.assignee : 'Unassigned');
+                        const isMine = (currentUser?.id && Number(t.assigned_to) === Number(currentUser.id));
+                        const tStatRaw = String(t.status || 'todo').toLowerCase();
+                        const tStatLabel = tStatRaw === 'completed' ? 'Completed' : (tStatRaw === 'in_progress' ? 'In Progress' : (tStatRaw === 'blocked' ? 'Blocked' : (tStatRaw === 'rework' ? 'Rework' : 'Todo')));
+                        const tBadgeCls = tStatRaw === 'completed' ? 'student-badge-success' : (tStatRaw === 'blocked' ? 'student-badge-danger' : (tStatRaw === 'in_progress' || tStatRaw === 'rework' ? 'student-badge-warning' : 'student-badge-info'));
+                        return `
+                          <div class="student-task-item" style="${isMine ? 'border-color:#bae6fd; background:#f0f9ff;' : ''}">
+                            <div class="student-task-main">
+                              <span class="student-task-title">${t.title || t.name}</span>
+                              <span class="student-task-assignee">
+                                Assignee: <strong style="color:#334155;">${tAssignee}</strong>
+                                ${isMine ? '<span class="proj-tag-you">You</span>' : ''}
+                                ${t.branch_name ? `<code style="background:#e0e7ff; color:#4338ca; padding:1px 6px; border-radius:4px; font-size:0.72rem;">🌿 ${t.branch_name}</code>` : ''}
+                              </span>
+                            </div>
+                            <span class="student-badge ${tBadgeCls}">${tStatLabel}</span>
+                          </div>
+                        `;
+                      }).join('')}
+                    </div>
+                  ` : '<p style="margin:0; font-size:0.86rem; color:var(--text-muted); font-style:italic;">No tasks found under this module.</p>'}
                 </div>
               </div>
             `;
@@ -1251,6 +1485,7 @@ export async function ProjectDetails(route, router) {
 
         const allTasksTbody = container.querySelector('#all-tasks-table-body');
         if (allTasksTbody) {
+          const showTaskActionsCol = canBlock || canUpdateOwnTaskStatus;
           allTasksTbody.innerHTML = allTasks.length > 0 ? allTasks.map(t => {
             const tStatus = (t.status || 'todo').toLowerCase();
             const isTaskBlocked = tStatus === 'blocked';
@@ -1260,9 +1495,11 @@ export async function ProjectDetails(route, router) {
             const statusDisplay = isTaskRework ? 'Rework' : (t.status ? (t.status.charAt(0).toUpperCase() + t.status.slice(1).replace('_', ' ')) : 'Todo');
             const assigneeName = t.assignee?.name || t.assigned_to_name || (typeof t.assignee === 'string' ? t.assignee : 'Unassigned');
             const isUnassigned = assigneeName === 'Unassigned';
+            const isMyTask = (currentUser?.id && Number(t.assigned_to) === Number(currentUser.id)) ||
+              (currentUser?.name && assigneeName.toLowerCase() === currentUser.name.toLowerCase());
 
             return `
-              <tr style="border-bottom: 1px solid var(--border-color, var(--border-subtle)); transition: background 0.15s ease;">
+              <tr style="border-bottom: 1px solid var(--border-color, var(--border-subtle)); transition: background 0.15s ease; ${isMyTask ? 'background: #f0f9ff;' : ''}">
                 <td style="padding: 1.15rem 1.25rem; max-width: 480px; word-break: break-word;">
                   <div style="font-weight: 700; font-size: 0.93rem; color: var(--text-primary); word-break: break-word; line-height: 1.45; white-space: normal;">${t.title}</div>
                   ${t.description ? `<div style="font-size: 0.82rem; color: var(--text-secondary, #475569); margin-top: 5px; word-break: break-word; line-height: 1.45; white-space: normal;">${t.description}</div>` : ''}
@@ -1276,50 +1513,136 @@ export async function ProjectDetails(route, router) {
                       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
                       Hours: ${t.weight || 1} hrs
                     </span>
+                    ${t.branch_name ? `
+                      <span style="color: #4f46e5; font-weight: 600; display: inline-flex; align-items: center; gap: 3px;">
+                        <code style="background: #e0e7ff; color: #4338ca; padding: 1px 6px; border-radius: 4px;">🌿 ${t.branch_name}</code>
+                      </span>
+                    ` : ''}
+                    ${t.github_pr_url ? `
+                      <a href="${t.github_pr_url}" target="_blank" rel="noopener noreferrer" style="color: #0284c7; font-weight: 700; text-decoration: underline;">
+                        🔗 View PR
+                      </a>
+                    ` : ''}
                   </div>
                 </td>
                 <td style="padding: 1.15rem 1.25rem;">
-                  <span class="student-badge ${isUnassigned ? 'student-badge-warning' : 'student-badge-info'}" style="font-size: 0.8rem; font-weight: 600; padding: 0.25rem 0.75rem;">
-                    ${assigneeName}
-                  </span>
+                  <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                    <span class="student-badge ${isUnassigned ? 'student-badge-warning' : 'student-badge-info'}" style="font-size: 0.8rem; font-weight: 600; padding: 0.25rem 0.75rem;">
+                      ${assigneeName}
+                    </span>
+                    ${isMyTask ? '<span class="proj-tag-you">You</span>' : ''}
+                  </div>
                 </td>
                 <td style="padding: 1.15rem 1.25rem;">
                   <span class="student-badge ${statusClass}" style="${isTaskRework ? 'background: #fff7ed; color: #c2410c; border: 1px solid #ffedd5;' : ''}">
                     ${statusDisplay}
                   </span>
                 </td>
-                ${canBlock ? `
+                ${showTaskActionsCol ? `
                   <td style="padding: 1.15rem 1.25rem; text-align: right; white-space: nowrap;">
                     <div style="display: flex; gap: 0.4rem; justify-content: flex-end; align-items: center;">
-                      ${isTaskCompleted ? `
+                      ${canBlock && isTaskCompleted ? `
                         <button class="btn btn-sm btn-outline btn-rework-task" data-task-id="${t.id}" title="Assign Rework" style="font-size: 0.75rem; padding: 0.25rem 0.6rem; border-color: #ea580c; color: #ea580c; font-weight: 600;">
                           Rework
                         </button>
                       ` : ''}
-                      <button class="btn btn-sm btn-outline btn-toggle-task-block" data-task-id="${t.id}" data-current-status="${tStatus}" style="font-size: 0.75rem; padding: 0.25rem 0.6rem; ${isTaskBlocked ? 'border-color: var(--primary-accent); color: var(--primary-accent);' : 'border-color: #ef4444; color: #ef4444;'}">
-                        ${isTaskBlocked ? 'Unblock' : 'Block'}
-                      </button>
+                      ${canBlock ? `
+                        <button class="btn btn-sm btn-outline btn-toggle-task-block" data-task-id="${t.id}" data-current-status="${tStatus}" style="font-size: 0.75rem; padding: 0.25rem 0.6rem; ${isTaskBlocked ? 'border-color: var(--primary-accent); color: var(--primary-accent);' : 'border-color: #ef4444; color: #ef4444;'}">
+                          ${isTaskBlocked ? 'Unblock' : 'Block'}
+                        </button>
+                      ` : ''}
+                      ${canUpdateOwnTaskStatus && isMyTask && !isTaskCompleted ? `
+                        <select class="btn-student-task-status" data-task-id="${t.id}" style="padding: 4px 8px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 0.78rem; font-weight: 600; background: #fff;">
+                          <option value="todo" ${tStatus === 'todo' ? 'selected' : ''}>To Do</option>
+                          <option value="in_progress" ${tStatus === 'in_progress' || tStatus === 'rework' ? 'selected' : ''}>In Progress</option>
+                          <option value="completed">Completed</option>
+                          <option value="blocked" ${tStatus === 'blocked' ? 'selected' : ''}>Blocked</option>
+                        </select>
+                      ` : ''}
                     </div>
                   </td>
                 ` : ''}
               </tr>
             `;
           }).join('') : `
-            <tr><td colspan="${canBlock ? 4 : 3}" style="text-align: center; color: var(--text-muted); padding: 3rem;">No tasks found across project modules.</td></tr>
+            <tr><td colspan="${showTaskActionsCol ? 4 : 3}" style="text-align: center; color: var(--text-muted); padding: 3rem;">No tasks found across project modules.</td></tr>
           `;
 
-          bindTaskEvents(container.querySelector('#tab-tasks'));
+          const tasksTabEl = container.querySelector('#tab-tasks');
+          bindTaskEvents(tasksTabEl);
+          if (tasksTabEl && canUpdateOwnTaskStatus) {
+            tasksTabEl.querySelectorAll('.btn-student-task-status').forEach((sel) => {
+              sel.addEventListener('change', async (e) => {
+                const tid = sel.getAttribute('data-task-id');
+                const nextVal = e.target.value;
+                sel.disabled = true;
+                try {
+                  const res = await fetch(`${API_BASE}/projects/tasks/${tid}/status`, {
+                    method: 'PATCH',
+                    headers: {
+                      Authorization: 'Bearer ' + localStorage.getItem('token'),
+                      'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({ status: nextVal }),
+                  });
+                  const body = await res.json().catch(() => ({}));
+                  if (res.ok) {
+                    showFacultySuccessPopup('Task Updated', `Task status updated to ${nextVal.replace('_', ' ')}.`);
+                    await loadProject();
+                  } else {
+                    alert(body.error || body.message || 'Failed to update task status.');
+                    sel.disabled = false;
+                  }
+                } catch (err) {
+                  console.error(err);
+                  alert('Error updating task status.');
+                  sel.disabled = false;
+                }
+              });
+            });
+          }
+        }
+
+        const btnAccept = container.querySelector('#btn-accept-proposal');
+        const btnReject = container.querySelector('#btn-reject-proposal');
+        if (btnAccept && btnReject) {
+          if ((p.status || '').toLowerCase() === 'proposed') {
+            btnAccept.style.display = 'inline-block';
+            btnReject.style.display = 'inline-block';
+            btnAccept.onclick = async () => {
+              const notes = prompt('Optional acceptance notes (leave blank to proceed):') || '';
+              await updateProposalStatus(projectId, 'accepted', notes);
+            };
+            btnReject.onclick = async () => {
+              const notes = prompt('Optional rejection notes:') || '';
+              await updateProposalStatus(projectId, 'rejected', notes);
+            };
+          } else {
+            btnAccept.style.display = 'none';
+            btnReject.style.display = 'none';
+          }
+        }
+
+        const btnStart = container.querySelector('#btn-start-project');
+        if (btnStart) {
+          if ((p.status || '').toLowerCase() === 'accepted') {
+            btnStart.style.display = 'inline-block';
+            btnStart.onclick = async () => {
+              await startAcceptedProject(projectId);
+            };
+          } else {
+            btnStart.style.display = 'none';
+          }
         }
 
         const btnClose = container.querySelector('#btn-close-project');
         if (btnClose) {
-          if (p.status !== 'completed') {
+          const stLower = (p.status || '').toLowerCase();
+          if (stLower !== 'completed' && stLower !== 'closed' && stLower !== 'rejected') {
             btnClose.style.display = 'inline-block';
-            btnClose.addEventListener('click', async () => {
-              if (confirm('Are you sure you want to close this project?')) {
-                await closeProject();
-              }
-            });
+            btnClose.onclick = () => showCloseProjectModal();
+          } else {
+            btnClose.style.display = 'none';
           }
         }
       } else {
@@ -1331,18 +1654,114 @@ export async function ProjectDetails(route, router) {
     }
   };
 
-  const closeProject = async () => {
+  const updateProposalStatus = async (id, nextStatus, notes = '') => {
+    try {
+      const token = localStorage.getItem('token');
+      const response = await fetch(`${API_BASE}/projects/${id}/proposal-status`, {
+        method: 'POST',
+        headers: {
+          'Authorization': 'Bearer ' + token,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ status: nextStatus, notes })
+      });
+      const body = await response.json().catch(() => ({}));
+      if (response.ok) {
+        showFacultySuccessPopup('Proposal Updated', `Proposal ${nextStatus} successfully.`);
+        await loadProject();
+      } else {
+        alert(body.error || body.message || 'Failed to update proposal status');
+      }
+    } catch (err) {
+      console.error(err);
+      alert('Error communicating with server');
+    }
+  };
+
+  const startAcceptedProject = async (id) => {
+    try {
+      const token = localStorage.getItem('token');
+      const response = await fetch(`${API_BASE}/projects/${id}/start`, {
+        method: 'POST',
+        headers: { 'Authorization': 'Bearer ' + token }
+      });
+      const body = await response.json().catch(() => ({}));
+      if (response.ok) {
+        showFacultySuccessPopup('Project Started', 'Project status changed to In Progress.');
+        await loadProject();
+      } else {
+        alert(body.error || body.message || 'Failed to start project');
+      }
+    } catch (err) {
+      console.error(err);
+      alert('Error communicating with server');
+    }
+  };
+
+  const showCloseProjectModal = () => {
+    const host = getDetailModalHost();
+    host.innerHTML = `
+      <div class="proj-modal-overlay">
+        <div class="proj-modal" style="max-width:480px;">
+          <div class="proj-modal-header">
+            <h3>Close Project</h3>
+            <button type="button" class="btn btn-sm btn-outline btn-close-detail-modal">✕</button>
+          </div>
+          <form id="form-close-project-modal">
+            <div class="proj-modal-body" style="display:flex; flex-direction:column; gap:0.9rem;">
+              <div>
+                <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:0.35rem;">Final Closure Status</label>
+                <select name="final_status" class="premium-input" required>
+                  <option value="completed">Completed</option>
+                  <option value="handed_over">Handed Over</option>
+                  <option value="terminated">Terminated</option>
+                </select>
+              </div>
+              <div>
+                <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:0.35rem;">Closure Remarks</label>
+                <textarea name="remarks" rows="3" class="premium-input" placeholder="Summary of closure, handover notes, or outcome..."></textarea>
+              </div>
+            </div>
+            <div class="proj-modal-footer">
+              <button type="button" class="btn btn-sm btn-outline btn-close-detail-modal">Cancel</button>
+              <button type="submit" class="btn btn-sm btn-warning" id="btn-submit-close-modal">Confirm Closure</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `;
+    host.querySelectorAll('.btn-close-detail-modal').forEach(b => b.addEventListener('click', () => { host.innerHTML = ''; }));
+    const form = host.querySelector('#form-close-project-modal');
+    form?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = host.querySelector('#btn-submit-close-modal');
+      if (btn) { btn.disabled = true; btn.textContent = 'Closing...'; }
+      const fd = new FormData(form);
+      await closeProject({
+        final_status: fd.get('final_status') || 'completed',
+        remarks: (fd.get('remarks') || '').trim() || null
+      });
+      host.innerHTML = '';
+    });
+  };
+
+  const closeProject = async (payload = {}) => {
     try {
       const token = localStorage.getItem('token');
       const response = await fetch(`${API_BASE}/projects/${projectId}/close`, {
         method: 'POST',
-        headers: { 'Authorization': 'Bearer ' + token }
+        headers: {
+          'Authorization': 'Bearer ' + token,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(payload)
       });
+      const body = await response.json().catch(() => ({}));
       if (response.ok) {
-        alert('Project closed successfully');
-        loadProject();
+        showFacultySuccessPopup('Project Closed', body.message || 'Project closed successfully.');
+        await loadProject();
       } else {
-        alert('Failed to close project');
+        alert(body.error || body.message || 'Failed to close project');
       }
     } catch (err) {
       console.error(err);
@@ -1355,6 +1774,8 @@ export async function ProjectDetails(route, router) {
     const ghContainer = container.querySelector('#github-content-area');
     if (!ghContainer) return;
 
+    const canManageStudentGithub = isStudent && permissions.includes('view-github');
+
     if (!repo) {
       ghContainer.innerHTML = `
         <div style="text-align: center; padding: 2.5rem 1rem; color: var(--text-muted);">
@@ -1364,14 +1785,21 @@ export async function ProjectDetails(route, router) {
             </svg>
           </div>
           <h4 style="margin-bottom: 0.5rem; color: var(--text-main);">No GitHub Repository Linked</h4>
-          <p style="font-size: 0.9rem; max-width: 400px; margin: 0 auto;">No repository details have been submitted for this project yet.</p>
+          <p style="font-size: 0.9rem; max-width: 440px; margin: 0 auto 1rem;">No repository details have been submitted for this project yet.</p>
+          ${canManageStudentGithub ? `
+            <button type="button" class="btn btn-sm btn-outline btn-manage-student-git">
+              Open GitHub &amp; Branch Manager →
+            </button>
+          ` : ''}
         </div>
       `;
+      ghContainer.querySelector('.btn-manage-student-git')?.addEventListener('click', () => router.push('/student/github'));
       return;
     }
 
     const repoUrl = repo.repository_url ? (repo.repository_url.startsWith('http') ? repo.repository_url : `https://${repo.repository_url}`) : '#';
     const submittedDate = repo.submitted_date ? new Date(repo.submitted_date).toLocaleDateString() : (repo.created_at ? new Date(repo.created_at).toLocaleDateString() : 'N/A');
+    const facultyVerifier = repo.verified_by_name || (currentProjectData?.faculty?.length ? currentProjectData.faculty.map((f) => f.name).join(', ') : 'Unassigned');
 
     const isVerified = Boolean(repo.is_verified);
     const canVerify = (role === 'faculty' || role === 'coordinator' || role === 'developer');
@@ -1404,10 +1832,15 @@ export async function ProjectDetails(route, router) {
             </div>
           </div>
 
-          <div style="display: flex; align-items: center; gap: 0.75rem;">
+          <div style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
             ${(!isVerified && canVerify) ? `
               <button type="button" id="btn-verify-github" class="btn btn-sm btn-primary shadow-hover" style="display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.45rem 1rem; font-size: 0.85rem; font-weight: 600;">
                 <i class="fa fa-check"></i> Verify Repository
+              </button>
+            ` : ''}
+            ${canManageStudentGithub ? `
+              <button type="button" class="btn btn-sm btn-outline btn-manage-student-git" style="display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.45rem 0.95rem; font-size: 0.85rem; font-weight: 600;">
+                Open GitHub &amp; Branch Manager →
               </button>
             ` : ''}
             <a href="${repoUrl}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline" style="display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.45rem 0.95rem; font-size: 0.85rem; font-weight: 600;">
@@ -1425,9 +1858,14 @@ export async function ProjectDetails(route, router) {
             <span style="font-size: 0.78rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600; display: block; margin-bottom: 0.25rem;">Verification Status</span>
             <span style="font-size: 0.95rem; font-weight: 600; color: ${isVerified ? 'var(--primary)' : '#b45309'};">${isVerified ? 'Verified by Faculty' : 'Awaiting Faculty Verification'}</span>
           </div>
+          <div>
+            <span style="font-size: 0.78rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600; display: block; margin-bottom: 0.25rem;">Verifying Supervisor</span>
+            <span style="font-size: 0.95rem; font-weight: 600; color: var(--text-main);">${facultyVerifier}</span>
+          </div>
         </div>
       </div>
     `;
+    ghContainer.querySelector('.btn-manage-student-git')?.addEventListener('click', () => router.push('/student/github'));
 
     const btnVerify = ghContainer.querySelector('#btn-verify-github');
     if (btnVerify) {
@@ -1633,7 +2071,7 @@ export async function ProjectDetails(route, router) {
       }
 
       const token = localStorage.getItem('token');
-      const response = await fetch(`${API_BASE}/faculty/projects/${projectId}/work-logs/download?format=json`, {
+      const response = await fetch(`${API_BASE}/projects/${projectId}/work-logs?format=json`, {
         headers: {
           'Authorization': 'Bearer ' + token,
           'Accept': 'application/json'
@@ -1894,26 +2332,26 @@ export async function ProjectDetails(route, router) {
     const clientReqListEl = container.querySelector('#overview-client-requirements-list');
     try {
       let requirements = [];
-      const res = await fetch(`${API_BASE}/faculty/projects/${projectId}/client-requirements`, { headers });
-      if (res.ok) {
-        const resData = await res.json();
-        if (resData) {
-          if (Array.isArray(resData.data)) {
-            requirements = resData.data;
-          } else if (Array.isArray(resData)) {
-            requirements = resData;
+      const fallbackRes = await fetch(`${API_BASE}/projects/${projectId}/requirements`, { headers });
+      if (fallbackRes.ok) {
+        const fbData = await fallbackRes.json();
+        if (fbData) {
+          if (Array.isArray(fbData.data)) {
+            requirements = fbData.data;
+          } else if (Array.isArray(fbData)) {
+            requirements = fbData;
           }
         }
       }
-      if (requirements.length === 0) {
-        const fallbackRes = await fetch(`${API_BASE}/projects/${projectId}/requirements`, { headers });
-        if (fallbackRes.ok) {
-          const fbData = await fallbackRes.json();
-          if (fbData) {
-            if (Array.isArray(fbData.data)) {
-              requirements = fbData.data;
-            } else if (Array.isArray(fbData)) {
-              requirements = fbData;
+      if (requirements.length === 0 && !isStudent) {
+        const res = await fetch(`${API_BASE}/faculty/projects/${projectId}/client-requirements`, { headers });
+        if (res.ok) {
+          const resData = await res.json();
+          if (resData) {
+            if (Array.isArray(resData.data)) {
+              requirements = resData.data;
+            } else if (Array.isArray(resData)) {
+              requirements = resData;
             }
           }
         }
@@ -1982,7 +2420,7 @@ export async function ProjectDetails(route, router) {
 
     try {
       let changes = [];
-      const resChanges = await fetch(`${API_BASE}/faculty/projects/${projectId}/requirement-changes`, { headers });
+      const resChanges = await fetch(`${API_BASE}/projects/${projectId}/requirement-changes`, { headers });
       if (resChanges.ok) {
         const changesData = await resChanges.json();
         if (changesData) {
@@ -2085,6 +2523,158 @@ export async function ProjectDetails(route, router) {
   };
 
   // Client Details Logic
+  let latestRequirementsList = [];
+
+  const showAddRequirementModal = () => {
+    const host = getDetailModalHost();
+    const allTasks = (projectModules || []).flatMap(m => (m.tasks || []).map(t => ({
+      id: t.id,
+      label: `${t.title || 'Task'} (${m.module_name || m.name || 'Module'})`
+    })));
+    host.innerHTML = `
+      <div class="proj-modal-overlay">
+        <div class="proj-modal" style="max-width:520px;">
+          <div class="proj-modal-header">
+            <h3>Add Client Requirement</h3>
+            <button type="button" class="btn btn-sm btn-outline btn-close-detail-modal">✕</button>
+          </div>
+          <form id="form-add-client-req">
+            <div class="proj-modal-body" style="display:flex; flex-direction:column; gap:0.85rem;">
+              <div>
+                <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:0.3rem;">Requirement Description <span style="color:#dc2626;">*</span></label>
+                <textarea name="description" rows="3" class="premium-input" required placeholder="Describe the client requirement or specification..."></textarea>
+              </div>
+              <div>
+                <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:0.3rem;">Linked Task <span style="color:#dc2626;">*</span></label>
+                <select name="task_id" class="premium-input" required>
+                  ${allTasks.length > 0
+                    ? `<option value="">Select task to link</option>${allTasks.map(t => `<option value="${t.id}">${t.label}</option>`).join('')}`
+                    : '<option value="">Create a module task first to link requirements</option>'}
+                </select>
+              </div>
+              <div>
+                <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:0.3rem;">Reference Document Link (optional)</label>
+                <input type="text" name="document_path" class="premium-input" placeholder="https://drive.google.com/... or file reference" />
+              </div>
+            </div>
+            <div class="proj-modal-footer">
+              <button type="button" class="btn btn-sm btn-outline btn-close-detail-modal">Cancel</button>
+              <button type="submit" class="btn btn-sm btn-primary" id="btn-submit-add-req" ${allTasks.length === 0 ? 'disabled' : ''}>Save Requirement</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `;
+    host.querySelectorAll('.btn-close-detail-modal').forEach(b => b.addEventListener('click', () => { host.innerHTML = ''; }));
+    const form = host.querySelector('#form-add-client-req');
+    form?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = host.querySelector('#btn-submit-add-req');
+      if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+      try {
+        const fd = new FormData(form);
+        const token = localStorage.getItem('token');
+        const res = await fetch(`${API_BASE}/projects/${projectId}/requirements`, {
+          method: 'POST',
+          headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            description: (fd.get('description') || '').trim(),
+            task_id: Number(fd.get('task_id')),
+            document_path: (fd.get('document_path') || '').trim() || null
+          })
+        });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(body.error || body.message || 'Failed to add requirement');
+        host.innerHTML = '';
+        await loadClientRequirements(currentProjectData);
+        await loadOverviewRequirements(currentProjectData);
+      } catch (err) {
+        alert(err.message || 'Failed to add requirement');
+        if (btn) { btn.disabled = false; btn.textContent = 'Save Requirement'; }
+      }
+    });
+  };
+
+  const showChangeRequirementModal = (preselectedReqId = '') => {
+    const host = getDetailModalHost();
+    const reqs = latestRequirementsList || [];
+    host.innerHTML = `
+      <div class="proj-modal-overlay">
+        <div class="proj-modal" style="max-width:540px;">
+          <div class="proj-modal-header">
+            <h3>Log Requirement Change</h3>
+            <button type="button" class="btn btn-sm btn-outline btn-close-detail-modal">✕</button>
+          </div>
+          <form id="form-change-client-req">
+            <div class="proj-modal-body" style="display:flex; flex-direction:column; gap:0.85rem;">
+              <div>
+                <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:0.3rem;">Target Requirement <span style="color:#dc2626;">*</span></label>
+                <select name="client_requirement_id" class="premium-input" required>
+                  ${reqs.length > 0
+                    ? `<option value="">Select requirement</option>${reqs.map((r, i) => `<option value="${r.id}" ${String(r.id) === String(preselectedReqId) ? 'selected' : ''}>#${i + 1}: ${(r.description || r.title || 'Requirement').slice(0, 70)}</option>`).join('')}`
+                    : '<option value="">No existing requirements yet — add one first</option>'}
+                </select>
+              </div>
+              <div>
+                <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:0.3rem;">Summary of Change <span style="color:#dc2626;">*</span></label>
+                <textarea name="change_description" rows="2" class="premium-input" required placeholder="What changed in scope or client request?"></textarea>
+              </div>
+              <div>
+                <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:0.3rem;">Updated Requirement Description (optional)</label>
+                <textarea name="new_description" rows="2" class="premium-input" placeholder="Updated specification text if modified..."></textarea>
+              </div>
+              <div>
+                <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:0.3rem;">Reason (optional)</label>
+                <input type="text" name="reason" class="premium-input" placeholder="e.g. Client requested scope update" />
+              </div>
+              <div>
+                <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:0.3rem;">Updated Document Link (optional)</label>
+                <input type="text" name="new_document_path" class="premium-input" placeholder="https://drive.google.com/..." />
+              </div>
+            </div>
+            <div class="proj-modal-footer">
+              <button type="button" class="btn btn-sm btn-outline btn-close-detail-modal">Cancel</button>
+              <button type="submit" class="btn btn-sm btn-primary" id="btn-submit-change-req" ${reqs.length === 0 ? 'disabled' : ''}>Log Change</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `;
+    host.querySelectorAll('.btn-close-detail-modal').forEach(b => b.addEventListener('click', () => { host.innerHTML = ''; }));
+    const form = host.querySelector('#form-change-client-req');
+    form?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = host.querySelector('#btn-submit-change-req');
+      if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+      try {
+        const fd = new FormData(form);
+        const token = localStorage.getItem('token');
+        const res = await fetch(`${API_BASE}/projects/${projectId}/requirement-changes`, {
+          method: 'POST',
+          headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            client_requirement_id: Number(fd.get('client_requirement_id')),
+            change_description: (fd.get('change_description') || '').trim(),
+            new_description: (fd.get('new_description') || '').trim() || null,
+            reason: (fd.get('reason') || '').trim() || null,
+            new_document_path: (fd.get('new_document_path') || '').trim() || null
+          })
+        });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(body.error || body.message || 'Failed to log requirement change');
+        host.innerHTML = '';
+        await loadClientRequirements(currentProjectData);
+        await loadOverviewRequirements(currentProjectData);
+      } catch (err) {
+        alert(err.message || 'Failed to log requirement change');
+        if (btn) { btn.disabled = false; btn.textContent = 'Log Change'; }
+      }
+    });
+  };
+
+  container.querySelector('#btn-open-add-req')?.addEventListener('click', () => showAddRequirementModal());
+  container.querySelector('#btn-open-change-req')?.addEventListener('click', () => showChangeRequirementModal());
+
   const loadClientRequirements = async (projectData) => {
     const pData = projectData || currentProjectData;
     const reqListEl = container.querySelector('#client-requirements-list');
@@ -2097,6 +2687,7 @@ export async function ProjectDetails(route, router) {
       });
       const data = await response.json();
       const requirements = (data && data.status === 'success' && Array.isArray(data.data)) ? data.data : [];
+      latestRequirementsList = requirements;
 
       if (requirements.length === 0 && (!pData || !pData.requirements)) {
         reqListEl.innerHTML = '<p style="color: var(--text-muted); font-size: 0.9rem; margin: 0; padding: 0.5rem 0;">No client requirements documented for this project.</p>';
@@ -2117,18 +2708,26 @@ export async function ProjectDetails(route, router) {
         reqHtml += requirements.map((r, i) => `
           <div style="padding: 1rem 1.25rem; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-surface); display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem;">
             <div style="flex: 1;">
-              <div style="display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.35rem;">
+              <div style="display: flex; align-items: center; gap: 0.6rem; flex-wrap:wrap; margin-bottom: 0.35rem;">
                 <span style="font-weight: 700; font-size: 0.92rem; color: var(--text-main);">${r.title || `Requirement #${i + 1}`}</span>
                 ${r.status ? `<span class="status-badge ${r.status.toLowerCase()}" style="font-size: 0.72rem; padding: 0.15rem 0.5rem;">${r.status}</span>` : ''}
+                ${r.task?.title ? `<span style="font-size:0.75rem; color:#0284c7; font-weight:600;">Task: ${r.task.title}</span>` : ''}
               </div>
               <div style="margin: 0; font-size: 0.86rem; color: var(--text-muted); line-height: 1.5; white-space: pre-wrap;">${(r.documents || r.description) ? linkify(r.documents || r.description) : 'No description provided.'}</div>
+              ${r.document_path ? `<div style="margin-top:0.35rem; font-size:0.8rem;"><a href="${r.document_path}" target="_blank" rel="noopener noreferrer" style="color:#2563eb; text-decoration:underline;">Attachment ↗</a></div>` : ''}
             </div>
-            ${r.created_at ? `<span style="font-size: 0.76rem; color: var(--text-muted); white-space: nowrap;">${new Date(r.created_at).toLocaleDateString()}</span>` : ''}
+            <div style="display:flex; flex-direction:column; align-items:flex-end; gap:0.4rem;">
+              ${(r.uploaded_on || r.created_at) ? `<span style="font-size: 0.76rem; color: var(--text-muted); white-space: nowrap;">${new Date(r.uploaded_on || r.created_at).toLocaleDateString()}</span>` : ''}
+              ${canManageRequirements ? `<button type="button" class="btn btn-sm btn-outline btn-row-log-change" data-req-id="${r.id}" style="font-size:0.74rem; padding:0.2rem 0.55rem;">Log Change</button>` : ''}
+            </div>
           </div>
         `).join('');
       }
 
       reqListEl.innerHTML = reqHtml;
+      reqListEl.querySelectorAll('.btn-row-log-change').forEach(btn => {
+        btn.addEventListener('click', () => showChangeRequirementModal(btn.getAttribute('data-req-id')));
+      });
     } catch (err) {
       console.error('Error loading client requirements:', err);
       if (pData && pData.requirements) {
@@ -2197,14 +2796,125 @@ export async function ProjectDetails(route, router) {
     });
   }
 
-  // Assign Student
+  // Assign Student (Eligible list + Nova/Orbit/Spark lock + current projects preview)
   const formStudent = container.querySelector('#form-assign-student');
+  const studentSearchInput = container.querySelector('#student-search');
+  const studentHiddenInput = container.querySelector('#student-id');
+  const studentResultsBox = container.querySelector('#student-results');
+  const studentRoleSelect = container.querySelector('#assign-student-role');
+  const studentRoleHint = container.querySelector('#assign-role-lock-hint');
+  const studentPreviewBox = container.querySelector('#student-current-projects-preview');
+  let eligibleStudentsCache = null;
+
+  const fetchStudentCurrentProjects = async (studentId) => {
+    if (!studentPreviewBox || !studentId) return;
+    studentPreviewBox.style.display = 'block';
+    studentPreviewBox.innerHTML = '<span style="color:var(--text-muted);">Loading current projects...</span>';
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_BASE}/projects/students/${studentId}/current-projects`, {
+        headers: { 'Authorization': 'Bearer ' + token }
+      });
+      const json = await res.json();
+      const list = Array.isArray(json.data) ? json.data : [];
+      if (list.length === 0) {
+        studentPreviewBox.innerHTML = '<strong style="color:#059669;">No active project assignments</strong>';
+      } else {
+        studentPreviewBox.innerHTML = `
+          <div style="font-weight:700; margin-bottom:0.35rem; color:var(--text-main);">Current Assignments (${list.length})</div>
+          ${list.map(cp => `<div style="display:flex; justify-content:space-between; gap:0.5rem; font-size:0.78rem; padding:0.2rem 0;"><span>${cp.title}</span><span style="color:var(--text-muted);">${(cp.role || '').toUpperCase()} • ${cp.status || ''}</span></div>`).join('')}
+        `;
+      }
+    } catch (e) {
+      studentPreviewBox.style.display = 'none';
+    }
+  };
+
+  const renderEligibleStudents = async (query = '') => {
+    if (!studentResultsBox) return;
+    try {
+      if (!eligibleStudentsCache) {
+        const token = localStorage.getItem('token');
+        const res = await fetch(`${API_BASE}/projects/students/eligible?project_id=${projectId}`, {
+          headers: { 'Authorization': 'Bearer ' + token }
+        });
+        const json = await res.json();
+        eligibleStudentsCache = Array.isArray(json.data) ? json.data : [];
+      }
+      const q = query.trim().toLowerCase();
+      const matches = eligibleStudentsCache.filter(s =>
+        !q || (s.name || '').toLowerCase().includes(q) || (s.email || '').toLowerCase().includes(q)
+      ).slice(0, 15);
+      studentResultsBox.innerHTML = '';
+      if (matches.length === 0) {
+        studentResultsBox.innerHTML = '<div class="autocomplete-item"><small>No eligible students found</small></div>';
+      } else {
+        matches.forEach(stu => {
+          const item = document.createElement('div');
+          item.className = 'autocomplete-item';
+          const roleTag = stu.existing_role ? ` <span style="color:#0284c7; font-size:0.74rem; font-weight:700;">[${String(stu.existing_role).toUpperCase()}]</span>` : '';
+          item.innerHTML = `<strong>${stu.name}${roleTag}</strong><small>${stu.email}</small>`;
+          item.addEventListener('click', () => {
+            studentSearchInput.value = stu.name;
+            studentHiddenInput.value = stu.id;
+            studentResultsBox.style.display = 'none';
+            if (studentRoleSelect) {
+              const existing = (stu.existing_role || '').toLowerCase();
+              if (['nova', 'orbit', 'spark'].includes(existing)) {
+                studentRoleSelect.value = existing;
+                studentRoleSelect.disabled = true;
+                if (studentRoleHint) {
+                  studentRoleHint.style.display = 'block';
+                  studentRoleHint.textContent = `Role locked to ${existing.toUpperCase()} based on existing track.`;
+                }
+              } else {
+                studentRoleSelect.disabled = false;
+                if (studentRoleHint) studentRoleHint.style.display = 'none';
+              }
+            }
+            fetchStudentCurrentProjects(stu.id);
+          });
+          studentResultsBox.appendChild(item);
+        });
+      }
+      studentResultsBox.style.display = 'block';
+    } catch (err) {
+      console.error('Error loading eligible students:', err);
+    }
+  };
+
+  if (studentSearchInput && studentResultsBox) {
+    studentSearchInput.addEventListener('focus', () => renderEligibleStudents(studentSearchInput.value));
+    studentSearchInput.addEventListener('input', () => {
+      if (studentHiddenInput) studentHiddenInput.value = '';
+      if (studentPreviewBox) studentPreviewBox.style.display = 'none';
+      if (studentRoleSelect) studentRoleSelect.disabled = false;
+      if (studentRoleHint) studentRoleHint.style.display = 'none';
+      renderEligibleStudents(studentSearchInput.value);
+    });
+    document.addEventListener('click', (e) => {
+      if (!studentSearchInput.contains(e.target) && !studentResultsBox.contains(e.target)) {
+        studentResultsBox.style.display = 'none';
+      }
+    });
+  }
+
   if (formStudent) {
     formStudent.addEventListener('submit', async (e) => {
       e.preventDefault();
       const msg = container.querySelector('#msg-student');
+      const sid = studentHiddenInput?.value;
+      if (!sid) {
+        msg.style.color = 'red';
+        msg.textContent = 'Please select an eligible student from the list.';
+        return;
+      }
       msg.textContent = 'Assigning...';
-      const formData = new FormData(formStudent);
+      const payload = {
+        student_id: Number(sid),
+        role: studentRoleSelect ? studentRoleSelect.value : 'nova',
+        assigned_date: container.querySelector('#assign-student-date')?.value || null
+      };
       try {
         const token = localStorage.getItem('token');
         const response = await fetch(`${API_BASE}/projects/${projectId}/students`, {
@@ -2213,19 +2923,23 @@ export async function ProjectDetails(route, router) {
             'Authorization': 'Bearer ' + token,
             'Content-Type': 'application/json'
           },
-          body: JSON.stringify(Object.fromEntries(formData.entries()))
+          body: JSON.stringify(payload)
         });
         const data = await response.json();
         if (response.ok) {
           msg.style.color = 'green';
           msg.textContent = data.message || 'Assigned successfully!';
           formStudent.reset();
-          container.querySelector('#student-search').value = '';
-          container.querySelector('#student-id').value = '';
+          if (studentSearchInput) studentSearchInput.value = '';
+          if (studentHiddenInput) studentHiddenInput.value = '';
+          if (studentRoleSelect) studentRoleSelect.disabled = false;
+          if (studentRoleHint) studentRoleHint.style.display = 'none';
+          if (studentPreviewBox) studentPreviewBox.style.display = 'none';
+          eligibleStudentsCache = null;
           loadProject();
         } else {
           msg.style.color = 'red';
-          msg.textContent = data.error || 'Failed to assign';
+          msg.textContent = data.error || data.message || 'Failed to assign';
         }
       } catch (err) {
         msg.style.color = 'red';
@@ -2294,7 +3008,6 @@ export async function ProjectDetails(route, router) {
   }
 
   setupAutocomplete('faculty-search', 'faculty-id', 'faculty-results', 'faculty');
-  setupAutocomplete('student-search', 'student-id', 'student-results', 'student');
 
   await loadProject();
   return container;

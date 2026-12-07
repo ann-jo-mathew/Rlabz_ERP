@@ -155,11 +155,27 @@ class ProjectTaskController extends Controller
         }
 
         // Check if student is assigned to this task's project/module
-        $role = $request->input('auth_user')['role'] ?? '';
+        $authUser = $request->input('auth_user') ?? [];
+        $role = $authUser['role'] ?? '';
+        $userId = $authUser['sub'] ?? ($authUser['id'] ?? null);
         if ($role === 'student') {
-            // Check student assignments in project_student or module_student
-            // Simplified check: let's assume they can update if they reach here, 
-            // but ideally we check assignment explicitly
+            $task->load('module');
+            $projectId = $task->module?->project_id;
+            $isAssignedDirect = ((int) $task->assigned_to === (int) $userId);
+            $inModule = $task->module_id
+                ? DB::table('module_student')->where('module_id', $task->module_id)->where('student_id', $userId)->exists()
+                : false;
+            $inProject = $projectId
+                ? DB::table('project_student')->where('project_id', $projectId)->where('student_id', $userId)->exists()
+                : false;
+
+            if (!$isAssignedDirect && !$inModule && !$inProject) {
+                return response()->json(['error' => 'Forbidden: You are not assigned to this task or project.'], 403);
+            }
+
+            if (strtolower((string) $task->status) === 'completed' && !in_array(strtolower($request->status), ['completed'], true)) {
+                return response()->json(['error' => 'Forbidden: Completed tasks can only be reopened by faculty via Rework.'], 403);
+            }
         }
 
         $statusMap = [

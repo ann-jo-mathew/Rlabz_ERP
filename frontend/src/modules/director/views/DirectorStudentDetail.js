@@ -7,7 +7,7 @@ export function DirectorStudentDetail(route, router) {
   const authStore = useAuthStore();
   const isCurrentAdmin = authStore.role === 'admin' || window.location.pathname.startsWith('/admin');
   const dashboardTitle = isCurrentAdmin ? 'Admin Students' : (authStore.role === 'developer' ? 'Developer Dashboard' : 'Director Dashboard');
-  const rosterUrl = isCurrentAdmin ? '/admin/students' : (authStore.role === 'developer' ? '/dashboard/students' : '/director/students');
+  const rosterUrl = isCurrentAdmin ? '/admin/students' : (authStore.role === 'developer' ? '/developer/students' : '/director/students');
 
   // Resolve Student ID from route params, path, or fallback
   const rawId = (route && route.params && route.params.id) 
@@ -400,7 +400,9 @@ export function DirectorStudentDetail(route, router) {
         const title = card.getAttribute('data-project-title');
         const targetUrl = isCurrentAdmin
           ? (title ? `/projects?search=${encodeURIComponent(title)}` : '/projects')
-          : (title ? `/director/projects?tab=all&search=${encodeURIComponent(title)}` : '/director/projects?tab=all');
+          : (authStore.role === 'developer'
+            ? (title ? `/developer/projects?tab=all&search=${encodeURIComponent(title)}` : '/developer/projects?tab=all')
+            : (title ? `/director/projects?tab=all&search=${encodeURIComponent(title)}` : '/director/projects?tab=all'));
         if (router) router.push(targetUrl);
         else window.location.href = targetUrl;
       });
