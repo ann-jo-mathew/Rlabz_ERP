@@ -172,10 +172,6 @@ class AdminUserController extends Controller
      */
     protected function audit(int $actorId, string $action, string $description): void
     {
-        if (!Schema::hasTable('audit_logs')) {
-            return;
-        }
-
         try {
             DB::table('audit_logs')->insert([
                 'user_id' => $actorId,
@@ -197,12 +193,8 @@ class AdminUserController extends Controller
         $this->checkAdmin($request);
 
         $totalUsers = DB::table('users')->count();
-        $activeUsers = Schema::hasColumn('users', 'status')
-            ? DB::table('users')->where('status', 'active')->count()
-            : $totalUsers;
-        $suspendedUsers = Schema::hasColumn('users', 'status')
-            ? DB::table('users')->where('status', 'suspended')->count()
-            : 0;
+        $activeUsers = DB::table('users')->where('status', 'active')->count();
+        $suspendedUsers = DB::table('users')->where('status', 'suspended')->count();
 
         $roleCounts = DB::table('users')
             ->select('role', DB::raw('count(*) as count'))
@@ -210,15 +202,12 @@ class AdminUserController extends Controller
             ->pluck('count', 'role')
             ->toArray();
 
-        $recentAudits = [];
-        if (Schema::hasTable('audit_logs')) {
-            $recentAudits = DB::table('audit_logs')
-                ->leftJoin('users', 'audit_logs.user_id', '=', 'users.id')
-                ->select('audit_logs.id', 'audit_logs.action', 'audit_logs.description', 'audit_logs.created_at', 'users.name as actor_name', 'users.email as actor_email')
-                ->orderBy('audit_logs.created_at', 'desc')
-                ->limit(6)
-                ->get();
-        }
+        $recentAudits = DB::table('audit_logs')
+            ->leftJoin('users', 'audit_logs.user_id', '=', 'users.id')
+            ->select('audit_logs.id', 'audit_logs.action', 'audit_logs.description', 'audit_logs.created_at', 'users.name as actor_name', 'users.email as actor_email')
+            ->orderBy('audit_logs.created_at', 'desc')
+            ->limit(6)
+            ->get();
 
         return response()->json([
             'status' => 'success',
@@ -274,9 +263,7 @@ class AdminUserController extends Controller
 
         // Filter by status (active/suspended)
         if ($status = $request->input('status')) {
-            if (Schema::hasColumn('users', 'status')) {
-                $query->where('status', $status);
-            }
+            $query->where('status', $status);
         }
 
         // Filter by department
@@ -354,23 +341,20 @@ class AdminUserController extends Controller
 
         // Retrieve role-specific profiles
         $profile = null;
-        if ($user->role === 'student' && Schema::hasTable('student_profiles')) {
+        if ($user->role === 'student') {
             $profile = DB::table('student_profiles')->where('student_id', $id)->first();
-        } elseif ($user->role === 'faculty' && Schema::hasTable('faculty_profiles')) {
+        } elseif ($user->role === 'faculty') {
             $profile = DB::table('faculty_profiles')->where('faculty_id', $id)->first();
-        } elseif (($user->role === 'design_head' || $user->role === 'student') && Schema::hasTable('design_user_profiles')) {
+        } elseif ($user->role === 'design_head') {
             $profile = DB::table('design_user_profiles')->where('user_id', $id)->first();
         }
 
         // Retrieve user recent audits
-        $userAudits = [];
-        if (Schema::hasTable('audit_logs')) {
-            $userAudits = DB::table('audit_logs')
-                ->where('user_id', $id)
-                ->orderBy('created_at', 'desc')
-                ->limit(10)
-                ->get();
-        }
+        $userAudits = DB::table('audit_logs')
+            ->where('user_id', $id)
+            ->orderBy('created_at', 'desc')
+            ->limit(10)
+            ->get();
 
         return response()->json([
             'status' => 'success',
@@ -441,13 +425,10 @@ class AdminUserController extends Controller
             'location' => $validated['location'] ?? 'Kochi, India',
             'bio' => $validated['bio'] ?? null,
             'permissions' => json_encode($permissions),
+            'status' => $status,
             'created_at' => now(),
             'updated_at' => now(),
         ];
-
-        if (Schema::hasColumn('users', 'status')) {
-            $userData['status'] = $status;
-        }
 
         $userId = DB::table('users')->insertGetId($userData);
 
@@ -531,10 +512,8 @@ class AdminUserController extends Controller
         if ($targetUser->role === 'admin' && ($newRole !== 'admin' || $newStatus === 'suspended')) {
             $otherAdmins = DB::table('users')
                 ->where('role', 'admin')
-                ->where('id', '!=', $id);
-            if (Schema::hasColumn('users', 'status')) {
-                $otherAdmins->where('status', 'active');
-            }
+                ->where('id', '!=', $id)
+                ->where('status', 'active');
             if ($otherAdmins->count() === 0) {
                 return response()->json(['error' => 'Safety violation: Cannot remove or suspend the last active Administrator in the system.'], 422);
             }
@@ -547,7 +526,7 @@ class AdminUserController extends Controller
                 $changedFields[] = "{$field}: '{$targetUser->$field}' -> '{$validated[$field]}'";
             }
         }
-        if (Schema::hasColumn('users', 'status') && isset($validated['status']) && $validated['status'] != ($targetUser->status ?? 'active')) {
+        if (isset($validated['status']) && $validated['status'] != ($targetUser->status ?? 'active')) {
             $changedFields[] = "status: '{$targetUser->status}' -> '{$validated['status']}'";
         }
 
@@ -559,12 +538,9 @@ class AdminUserController extends Controller
             'department' => $validated['department'] ?? $targetUser->department,
             'location' => $validated['location'] ?? 'Kochi, India',
             'bio' => $validated['bio'] ?? null,
+            'status' => $newStatus,
             'updated_at' => now(),
         ];
-
-        if (Schema::hasColumn('users', 'status')) {
-            $updateData['status'] = $newStatus;
-        }
 
         // If role changed, strip disallowed role-exclusive permissions and apply new defaults if empty
         if ($newRole !== $targetUser->role) {
@@ -580,7 +556,7 @@ class AdminUserController extends Controller
         DB::table('users')->where('id', $id)->update($updateData);
 
         // If suspended, revoke active Sanctum access tokens
-        if ($newStatus === 'suspended' && Schema::hasTable('personal_access_tokens')) {
+        if ($newStatus === 'suspended') {
             DB::table('personal_access_tokens')->where('tokenable_id', $id)->delete();
         }
 
@@ -695,9 +671,7 @@ class AdminUserController extends Controller
         ]);
 
         // Revoke active Sanctum personal access tokens immediately
-        if (Schema::hasTable('personal_access_tokens')) {
-            DB::table('personal_access_tokens')->where('tokenable_id', $id)->delete();
-        }
+        DB::table('personal_access_tokens')->where('tokenable_id', $id)->delete();
 
         $this->audit(
             $actorId,
@@ -745,15 +719,13 @@ class AdminUserController extends Controller
             }
         }
 
-        if (Schema::hasColumn('users', 'status')) {
-            DB::table('users')->where('id', $id)->update([
-                'status' => $newStatus,
-                'updated_at' => now(),
-            ]);
-        }
+        DB::table('users')->where('id', $id)->update([
+            'status' => $newStatus,
+            'updated_at' => now(),
+        ]);
 
         // Revoke tokens if suspended
-        if ($newStatus === 'suspended' && Schema::hasTable('personal_access_tokens')) {
+        if ($newStatus === 'suspended') {
             DB::table('personal_access_tokens')->where('tokenable_id', $id)->delete();
         }
 
@@ -834,21 +806,11 @@ class AdminUserController extends Controller
         }
 
         // If no blocking transactional dependencies, clean up profile tables and delete
-        if (Schema::hasTable('student_profiles')) {
-            DB::table('student_profiles')->where('student_id', $id)->delete();
-        }
-        if (Schema::hasTable('faculty_profiles')) {
-            DB::table('faculty_profiles')->where('faculty_id', $id)->delete();
-        }
-        if (Schema::hasTable('design_user_profiles')) {
-            DB::table('design_user_profiles')->where('user_id', $id)->delete();
-        }
-        if (Schema::hasTable('personal_access_tokens')) {
-            DB::table('personal_access_tokens')->where('tokenable_id', $id)->delete();
-        }
-        if (Schema::hasTable('audit_logs')) {
-            DB::table('audit_logs')->where('user_id', $id)->delete();
-        }
+        DB::table('student_profiles')->where('student_id', $id)->delete();
+        DB::table('faculty_profiles')->where('faculty_id', $id)->delete();
+        DB::table('design_user_profiles')->where('user_id', $id)->delete();
+        DB::table('personal_access_tokens')->where('tokenable_id', $id)->delete();
+        DB::table('audit_logs')->where('user_id', $id)->delete();
 
         DB::table('users')->where('id', $id)->delete();
 
@@ -867,10 +829,6 @@ class AdminUserController extends Controller
     public function auditLogs(Request $request)
     {
         $this->checkAdmin($request);
-
-        if (!Schema::hasTable('audit_logs')) {
-            return response()->json(['status' => 'success', 'data' => [], 'pagination' => ['total' => 0]]);
-        }
 
         $query = DB::table('audit_logs')
             ->leftJoin('users', 'audit_logs.user_id', '=', 'users.id')
@@ -924,7 +882,7 @@ class AdminUserController extends Controller
      */
     protected function syncRoleProfile(int $userId, string $role, array $data): void
     {
-        if ($role === 'student' && Schema::hasTable('student_profiles')) {
+        if ($role === 'student') {
             $profileData = [
                 'updated_at' => now(),
             ];
@@ -945,7 +903,7 @@ class AdminUserController extends Controller
             } else {
                 DB::table('student_profiles')->where('student_id', $userId)->update($profileData);
             }
-        } elseif ($role === 'faculty' && Schema::hasTable('faculty_profiles')) {
+        } elseif ($role === 'faculty') {
             $profileData = [
                 'updated_at' => now(),
             ];
@@ -962,7 +920,7 @@ class AdminUserController extends Controller
             } else {
                 DB::table('faculty_profiles')->where('faculty_id', $userId)->update($profileData);
             }
-        } elseif (($role === 'design_head' || $role === 'student') && Schema::hasTable('design_user_profiles')) {
+        } elseif ($role === 'design_head' || $role === 'student') {
             $profileData = [
                 'updated_at' => now(),
             ];

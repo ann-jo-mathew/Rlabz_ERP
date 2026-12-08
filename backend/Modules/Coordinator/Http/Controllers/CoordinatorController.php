@@ -265,17 +265,15 @@ class CoordinatorController extends Controller
             'assigned_date' => $validated['assigned_date'] ?? now()->toDateString(),
         ]);
 
-        if (Schema::hasTable('notifications')) {
-            $roleLabel = ucfirst(str_replace('_', ' ', $validated['role']));
-            DB::table('notifications')->insert([
-                'user_id' => $validated['student_id'],
-                'type' => 'project_assigned',
-                'message' => "Coordinator assigned you to project '{$project->title}' as {$roleLabel}.",
-                'is_read' => 0,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
-        }
+        $roleLabel = ucfirst(str_replace('_', ' ', $validated['role']));
+        DB::table('notifications')->insert([
+            'user_id' => $validated['student_id'],
+            'type' => 'project_assigned',
+            'message' => "Coordinator assigned you to project '{$project->title}' as {$roleLabel}.",
+            'is_read' => 0,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
 
         $record = $project->students()->where('student_id', $validated['student_id'])->first();
 
@@ -511,14 +509,12 @@ class CoordinatorController extends Controller
             ], 422);
         }
 
-        if (Schema::hasTable('audit_logs')) {
-            DB::table('audit_logs')->insert([
-                'user_id' => $this->currentUserId($request),
-                'action' => 'Project Started',
-                'description' => "Project \"{$project->title}\" (ID: {$project->id}) started by Coordinator — status changed to in_progress.",
-                'created_at' => now(),
-            ]);
-        }
+        DB::table('audit_logs')->insert([
+            'user_id' => $this->currentUserId($request),
+            'action' => 'Project Started',
+            'description' => "Project \"{$project->title}\" (ID: {$project->id}) started by Coordinator — status changed to in_progress.",
+            'created_at' => now(),
+        ]);
 
         return response()->json([
             'message' => 'Project started successfully',
@@ -716,7 +712,7 @@ class CoordinatorController extends Controller
                 $dt = new \DateTime($m->scheduled_at);
 
                 $notes = null;
-                if (strtolower($m->status) === 'completed' && Schema::hasTable('meeting_notes')) {
+                if (strtolower($m->status) === 'completed') {
                     $notes = DB::table('meeting_notes')
                         ->where('meeting_id', $m->id)
                         ->latest('id')
@@ -807,30 +803,26 @@ class CoordinatorController extends Controller
                 ->where('project_id', $proj->id)
                 ->pluck('student_id');
 
-            if (Schema::hasTable('meeting_participants')) {
-                foreach ($studentIds as $sId) {
-                    DB::table('meeting_participants')->insert([
-                        'meeting_id' => $meetingId,
-                        'user_id' => $sId,
-                        'attendance_status' => 'invited',
-                        'created_at' => now(),
-                        'updated_at' => now(),
-                    ]);
-                }
+            foreach ($studentIds as $sId) {
+                DB::table('meeting_participants')->insert([
+                    'meeting_id' => $meetingId,
+                    'user_id' => $sId,
+                    'attendance_status' => 'invited',
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
             }
 
-            if (Schema::hasTable('notifications')) {
-                $formattedTime = date('M j, Y g:i A', strtotime($scheduledAt));
-                foreach ($studentIds as $sId) {
-                    DB::table('notifications')->insert([
-                        'user_id' => $sId,
-                        'type' => 'meeting_scheduled',
-                        'message' => "New meeting scheduled by Coordinator for project '{$proj->title}': '{$validated['title']}' on {$formattedTime}.",
-                        'is_read' => 0,
-                        'created_at' => now(),
-                        'updated_at' => now(),
-                    ]);
-                }
+            $formattedTime = date('M j, Y g:i A', strtotime($scheduledAt));
+            foreach ($studentIds as $sId) {
+                DB::table('notifications')->insert([
+                    'user_id' => $sId,
+                    'type' => 'meeting_scheduled',
+                    'message' => "New meeting scheduled by Coordinator for project '{$proj->title}': '{$validated['title']}' on {$formattedTime}.",
+                    'is_read' => 0,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
             }
         }
 
@@ -892,15 +884,13 @@ class CoordinatorController extends Controller
                 'updated_at' => now(),
             ]);
 
-            if (Schema::hasTable('meeting_notes')) {
-                DB::table('meeting_notes')->insert([
-                    'meeting_id' => $id,
-                    'minutes' => $minutes,
-                    'important_decisions' => $decisions,
-                    'uploaded_by' => $this->currentUserId($request) ?? $request->user()?->id,
-                    'uploaded_on' => now(),
-                ]);
-            }
+            DB::table('meeting_notes')->insert([
+                'meeting_id' => $id,
+                'minutes' => $minutes,
+                'important_decisions' => $decisions,
+                'uploaded_by' => $this->currentUserId($request) ?? $request->user()?->id,
+                'uploaded_on' => now(),
+            ]);
 
             return response()->json([
                 'success' => true,
@@ -1060,23 +1050,21 @@ class CoordinatorController extends Controller
             'updated_at' => now(),
         ]);
 
-        if (Schema::hasTable('notifications')) {
-            $statusText = ucfirst($statusLower);
-            $reportType = ucfirst($report->report_type);
-            $msg = "Your {$reportType} Report for {$report->report_date} was {$statusText} by your coordinator.";
-            if ($request->filled('feedback')) {
-                $msg .= " Feedback: " . $request->input('feedback');
-            }
-
-            DB::table('notifications')->insert([
-                'user_id' => $report->student_id,
-                'type' => 'report_review',
-                'message' => $msg,
-                'is_read' => false,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
+        $statusText = ucfirst($statusLower);
+        $reportType = ucfirst($report->report_type);
+        $msg = "Your {$reportType} Report for {$report->report_date} was {$statusText} by your coordinator.";
+        if ($request->filled('feedback')) {
+            $msg .= " Feedback: " . $request->input('feedback');
         }
+
+        DB::table('notifications')->insert([
+            'user_id' => $report->student_id,
+            'type' => 'report_review',
+            'message' => $msg,
+            'is_read' => false,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
 
         return response()->json([
             'success' => true,
@@ -1402,14 +1390,12 @@ class CoordinatorController extends Controller
             'updated_at' => now(),
         ]);
 
-        if (Schema::hasTable('audit_logs')) {
-            DB::table('audit_logs')->insert([
-                'user_id' => $userId,
-                'action' => 'Password Changed',
-                'description' => "Coordinator {$user->name} changed their account password.",
-                'created_at' => now(),
-            ]);
-        }
+        DB::table('audit_logs')->insert([
+            'user_id' => $userId,
+            'action' => 'Password Changed',
+            'description' => "Coordinator {$user->name} changed their account password.",
+            'created_at' => now(),
+        ]);
 
         return response()->json([
             'status' => 'success',

@@ -95,31 +95,23 @@ class ProjectController extends Controller
         $role = $user['role'] ?? '';
 
         $studentDesignation = null;
-        if ($role === 'student' && $userId && Schema::hasTable('student_profiles')) {
+        if ($role === 'student' && $userId) {
             $studentDesignation = DB::table('student_profiles')
                 ->where('student_id', $userId)
                 ->value('designation');
         }
 
         // Batch main GitHub repositories
-        $mainReposByProject = collect();
-        if (Schema::hasTable('github_repositories')) {
-            $repoQuery = DB::table('github_repositories')
-                ->leftJoin('users as verifier', 'verifier.id', '=', 'github_repositories.verified_by')
-                ->whereIn('github_repositories.project_id', $projectIds);
-
-            if (Schema::hasColumn('github_repositories', 'link_type')) {
-                $repoQuery->where(function ($q) {
-                    $q->where('github_repositories.link_type', 'main')
-                      ->orWhereNull('github_repositories.link_type');
-                });
-            }
-
-            $mainReposByProject = $repoQuery
-                ->select('github_repositories.*', 'verifier.name as verified_by_name')
-                ->get()
-                ->keyBy('project_id');
-        }
+        $mainReposByProject = DB::table('github_repositories')
+            ->leftJoin('users as verifier', 'verifier.id', '=', 'github_repositories.verified_by')
+            ->whereIn('github_repositories.project_id', $projectIds)
+            ->where(function ($q) {
+                $q->where('github_repositories.link_type', 'main')
+                  ->orWhereNull('github_repositories.link_type');
+            })
+            ->select('github_repositories.*', 'verifier.name as verified_by_name')
+            ->get()
+            ->keyBy('project_id');
 
         // Batch task-linked GitHub branch info
         $taskRepoIds = $collection->flatMap(function ($p) {
@@ -129,7 +121,7 @@ class ProjectController extends Controller
         })->filter()->unique()->values()->all();
 
         $taskReposById = collect();
-        if (!empty($taskRepoIds) && Schema::hasTable('github_repositories')) {
+        if (!empty($taskRepoIds)) {
             $taskReposById = DB::table('github_repositories')
                 ->whereIn('id', $taskRepoIds)
                 ->select('id', 'branch_name', 'branch_url', 'repository_url')
@@ -139,8 +131,7 @@ class ProjectController extends Controller
 
         // Batch student work logs (for dossier effort metrics & summary)
         $workLogsByProject = [];
-        if (Schema::hasTable('student_work_logs')) {
-            $wlQuery = DB::table('student_work_logs')
+        $wlQuery = DB::table('student_work_logs')
                 ->leftJoin('tasks', 'tasks.id', '=', 'student_work_logs.task_id')
                 ->leftJoin('modules', 'modules.id', '=', 'tasks.module_id')
                 ->leftJoin('project_student', 'project_student.id', '=', 'student_work_logs.project_student_id')
@@ -195,7 +186,6 @@ class ProjectController extends Controller
                     'task_title' => $wl->task_title,
                 ];
             }
-        }
 
         foreach ($collection as $project) {
             $repo = $mainReposByProject->get($project->id);
@@ -255,23 +245,16 @@ class ProjectController extends Controller
 
     private function logAudit(Request $request, string $action, string $description): void
     {
-        if (!Schema::hasTable('audit_logs')) {
-            return;
-        }
-
         $logData = [
             'action' => $action,
             'description' => $description,
             'created_at' => now(),
         ];
 
-        $canInsert = true;
-        if (Schema::hasColumn('audit_logs', 'user_id')) {
-            $currentUserId = $this->getUserId($request);
-            $canInsert = $currentUserId && DB::table('users')->where('id', $currentUserId)->exists();
-            if ($canInsert) {
-                $logData['user_id'] = $currentUserId;
-            }
+        $currentUserId = $this->getUserId($request);
+        $canInsert = $currentUserId && DB::table('users')->where('id', $currentUserId)->exists();
+        if ($canInsert) {
+            $logData['user_id'] = $currentUserId;
         }
 
         if ($canInsert) {
@@ -381,50 +364,32 @@ class ProjectController extends Controller
             return response()->json(['error' => 'Forbidden'], 403);
         }
 
-        $hasProjects = Schema::hasTable('projects');
-        $hasProfiles = Schema::hasTable('faculty_profiles');
-
-        $query = DB::table('users')->where('users.role', 'faculty');
-        if ($hasProfiles) {
-            $query->leftJoin('faculty_profiles', 'users.id', '=', 'faculty_profiles.faculty_id')
-                ->select(
-                    'users.id',
-                    'users.name',
-                    'users.email',
-                    'users.role',
-                    DB::raw('COALESCE(faculty_profiles.department, "Computer Applications") as department'),
-                    DB::raw('COALESCE(faculty_profiles.designation, "Faculty Member") as designation')
-                );
-        } else {
-            $query->select(
+        $faculties = DB::table('users')
+            ->where('users.role', 'faculty')
+            ->leftJoin('faculty_profiles', 'users.id', '=', 'faculty_profiles.faculty_id')
+            ->select(
                 'users.id',
                 'users.name',
                 'users.email',
                 'users.role',
-                DB::raw('"Computer Applications" as department'),
-                DB::raw('"Faculty Member" as designation')
-            );
-        }
-
-        $faculties = $query->get()->map(function ($f) use ($hasProjects) {
-            $activeProjects = [];
-            if ($hasProjects) {
-                $queryProj = DB::table('projects')
+                DB::raw('COALESCE(faculty_profiles.department, "Computer Applications") as department'),
+                DB::raw('COALESCE(faculty_profiles.designation, "Faculty Member") as designation')
+            )
+            ->get()
+            ->map(function ($f) {
+                $activeProjects = DB::table('projects')
                     ->where(function ($q) use ($f) {
                         if (Schema::hasColumn('projects', 'faculty_id')) {
                             $q->where('faculty_id', $f->id);
                         }
-                        if (Schema::hasTable('project_faculty')) {
-                            $q->orWhereIn('id', function ($sub) use ($f) {
-                                $sub->select('project_id')->from('project_faculty')->where('faculty_id', $f->id);
-                            });
-                        }
+                        $q->orWhereIn('id', function ($sub) use ($f) {
+                            $sub->select('project_id')->from('project_faculty')->where('faculty_id', $f->id);
+                        });
                     })
                     ->whereIn('status', ['in_progress', 'accepted', 'active'])
                     ->select('id', 'title', 'status', 'project_type')
-                    ->distinct();
-
-                $activeProjects = $queryProj->get()
+                    ->distinct()
+                    ->get()
                     ->map(fn($p) => [
                         'id' => $p->id,
                         'title' => $p->title,
@@ -432,9 +397,8 @@ class ProjectController extends Controller
                         'type' => $p->project_type ?? 'Web Application',
                     ])
                     ->toArray();
-            }
 
-            return [
+                return [
                 'id' => (string) $f->id,
                 'name' => $f->name,
                 'email' => $f->email,
@@ -496,16 +460,14 @@ class ProjectController extends Controller
             if (Schema::hasColumn('projects', 'faculty_id')) {
                 DB::table('projects')->where('id', $id)->update(['faculty_id' => $request->faculty_id]);
             }
-            if (Schema::hasTable('project_faculty')) {
-                DB::table('project_faculty')->where('project_id', $id)->delete();
-                DB::table('project_faculty')->insert([
-                    'project_id' => $id,
-                    'faculty_id' => $request->faculty_id,
-                    'assigned_date' => now()->toDateString(),
-                    'created_at' => now(),
-                    'updated_at' => now(),
-                ]);
-            }
+            DB::table('project_faculty')->where('project_id', $id)->delete();
+            DB::table('project_faculty')->insert([
+                'project_id' => $id,
+                'faculty_id' => $request->faculty_id,
+                'assigned_date' => now()->toDateString(),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
         }
 
         $this->logAudit(
@@ -608,15 +570,13 @@ class ProjectController extends Controller
         $validated['created_by'] = $this->getUserId($request) ?? 1;
 
         $project = Project::create($validated);
-        
-        if (Schema::hasTable('audit_logs')) {
-            DB::table('audit_logs')->insert([
-                'action' => 'Project Created',
-                'description' => "Project {$project->id} created.",
-                'user_id' => $this->getUserId($request) ?? 1,
-                'created_at' => now(),
-            ]);
-        }
+
+        DB::table('audit_logs')->insert([
+            'action' => 'Project Created',
+            'description' => "Project {$project->id} created.",
+            'user_id' => $this->getUserId($request) ?? 1,
+            'created_at' => now(),
+        ]);
 
         return response()->json(['status' => 'success', 'data' => $project], 201);
     }
@@ -640,30 +600,26 @@ class ProjectController extends Controller
             $project->status = 'closed';
             $project->save();
 
-            if (Schema::hasTable('project_closures')) {
-                ProjectClosure::updateOrCreate(
-                    ['project_id' => $project->id],
-                    [
-                        'closed_by' => $this->getUserId($request) ?? 1,
-                        'closure_date' => $validated['closure_date'] ?? now(),
-                        'final_status' => $validated['final_status'],
-                        'remarks' => $validated['remarks'] ?? null,
-                    ]
-                );
-            }
+            ProjectClosure::updateOrCreate(
+                ['project_id' => $project->id],
+                [
+                    'closed_by' => $this->getUserId($request) ?? 1,
+                    'closure_date' => $validated['closure_date'] ?? now(),
+                    'final_status' => $validated['final_status'],
+                    'remarks' => $validated['remarks'] ?? null,
+                ]
+            );
         } else {
             $project->status = 'completed';
             $project->save();
         }
-        
-        if (Schema::hasTable('audit_logs')) {
-            DB::table('audit_logs')->insert([
-                'action' => 'Project Closed',
-                'description' => "Project {$id} closed.",
-                'user_id' => $this->getUserId($request) ?? 1,
-                'created_at' => now(),
-            ]);
-        }
+
+        DB::table('audit_logs')->insert([
+            'action' => 'Project Closed',
+            'description' => "Project {$id} closed.",
+            'user_id' => $this->getUserId($request) ?? 1,
+            'created_at' => now(),
+        ]);
 
         return response()->json(['status' => 'success', 'data' => $project]);
     }
@@ -675,18 +631,15 @@ class ProjectController extends Controller
             return response()->json(['error' => 'Forbidden: Not assigned to this project'], 403);
         }
 
-        $repoQuery = DB::table('github_repositories')
+        $repo = DB::table('github_repositories')
             ->leftJoin('users as verifier', 'verifier.id', '=', 'github_repositories.verified_by')
-            ->where('github_repositories.project_id', $id);
-
-        if (Schema::hasColumn('github_repositories', 'link_type')) {
-            $repoQuery->where(function ($q) {
+            ->where('github_repositories.project_id', $id)
+            ->where(function ($q) {
                 $q->where('github_repositories.link_type', 'main')
                   ->orWhereNull('github_repositories.link_type');
-            });
-        }
-
-        $repo = $repoQuery->select('github_repositories.*', 'verifier.name as verified_by_name')->first();
+            })
+            ->select('github_repositories.*', 'verifier.name as verified_by_name')
+            ->first();
         if ($repo && empty($repo->verified_by_name)) {
             $repo->verified_by_name = DB::table('project_faculty')
                 ->join('users', 'users.id', '=', 'project_faculty.faculty_id')
@@ -707,33 +660,24 @@ class ProjectController extends Controller
             return response()->json(['error' => 'Forbidden: Not assigned to this project'], 403);
         }
 
-        $changes = [];
-        if (Schema::hasTable('requirement_changes')) {
-            $userFk = Schema::hasColumn('requirement_changes', 'changed_by') ? 'changed_by' : 'requested_by';
-            $titleExpr = Schema::hasColumn('client_requirements', 'title')
-                ? 'client_requirements.title as requirement_title'
-                : (Schema::hasColumn('client_requirements', 'description') ? 'client_requirements.description as requirement_title' : DB::raw("'' as requirement_title"));
+        $titleExpr = Schema::hasColumn('client_requirements', 'title')
+            ? 'client_requirements.title as requirement_title'
+            : 'client_requirements.description as requirement_title';
 
-            $query = DB::table('requirement_changes')
-                ->leftJoin('client_requirements', 'client_requirements.id', '=', 'requirement_changes.client_requirement_id')
-                ->leftJoin('users as requesters', 'requesters.id', '=', "requirement_changes.{$userFk}")
-                ->where(function ($q) use ($id) {
-                    if (Schema::hasColumn('requirement_changes', 'project_id')) {
-                        $q->where('requirement_changes.project_id', $id)
-                          ->orWhere('client_requirements.project_id', $id);
-                    } else {
-                        $q->where('client_requirements.project_id', $id);
-                    }
-                });
-
-            $changes = $query->select(
+        $changes = DB::table('requirement_changes')
+            ->leftJoin('client_requirements', 'client_requirements.id', '=', 'requirement_changes.client_requirement_id')
+            ->leftJoin('users as requesters', 'requesters.id', '=', 'requirement_changes.changed_by')
+            ->where(function ($q) use ($id) {
+                $q->where('requirement_changes.project_id', $id)
+                  ->orWhere('client_requirements.project_id', $id);
+            })
+            ->select(
                 'requirement_changes.*',
                 DB::raw($titleExpr),
                 'requesters.name as requested_by_name'
             )
             ->orderBy('requirement_changes.id', 'desc')
             ->get();
-        }
 
         return response()->json([
             'status' => 'success',
@@ -805,17 +749,6 @@ class ProjectController extends Controller
         $project = DB::table('projects')->where('id', $id)->first();
         if (!$project) {
             return response()->json(['error' => 'Project not found'], 404);
-        }
-
-        if (!Schema::hasTable('student_work_logs')) {
-            return response()->json([
-                'status' => 'success',
-                'work_logs' => [],
-                'behind_schedule_modules' => [],
-                'total_hours' => 0,
-                'total_logs' => 0,
-                'hierarchical' => [],
-            ]);
         }
 
         $workLogs = DB::table('student_work_logs')
@@ -964,14 +897,12 @@ class ProjectController extends Controller
 
         $updatedRepo = DB::table('github_repositories')->where('project_id', $id)->first();
 
-        if (Schema::hasTable('audit_logs')) {
-            DB::table('audit_logs')->insert([
-                'action' => 'GitHub Repository Verified',
-                'description' => "GitHub repository for project {$id} was verified.",
-                'user_id' => $userId ?? 1,
-                'created_at' => now(),
-            ]);
-        }
+        DB::table('audit_logs')->insert([
+            'action' => 'GitHub Repository Verified',
+            'description' => "GitHub repository for project {$id} was verified.",
+            'user_id' => $userId ?? 1,
+            'created_at' => now(),
+        ]);
 
         return response()->json([
             'status' => 'success',

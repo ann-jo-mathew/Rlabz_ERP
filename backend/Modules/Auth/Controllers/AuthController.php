@@ -70,14 +70,12 @@ class AuthController extends Controller
         $token = $this->generateJwt($user);
 
         // Record authentication login event in audit_logs table
-        if (\Illuminate\Support\Facades\Schema::hasTable('audit_logs')) {
-            DB::table('audit_logs')->insert([
-                'user_id' => $user->id,
-                'action' => 'System Login',
-                'description' => "User {$user->name} ({$user->role}) logged in successfully.",
-                'created_at' => now()
-            ]);
-        }
+        DB::table('audit_logs')->insert([
+            'user_id' => $user->id,
+            'action' => 'System Login',
+            'description' => "User {$user->name} ({$user->role}) logged in successfully.",
+            'created_at' => now()
+        ]);
 
         return $this->respondWithToken($token, $user);
     }
@@ -101,14 +99,12 @@ class AuthController extends Controller
         }
 
         try {
-            if (Schema::hasTable('audit_logs')) {
-                DB::table('audit_logs')->insert([
-                    'user_id' => $userId,
-                    'action' => $action,
-                    'description' => $description,
-                    'created_at' => now(),
-                ]);
-            }
+            DB::table('audit_logs')->insert([
+                'user_id' => $userId,
+                'action' => $action,
+                'description' => $description,
+                'created_at' => now(),
+            ]);
         } catch (\Throwable $e) {
             Log::warning('Could not write failed-login audit row', ['email' => $email, 'error' => $e->getMessage()]);
         }
@@ -253,7 +249,7 @@ class AuthController extends Controller
         $userArray['modules'] = $derivedModules;
         $userArray['permissions'] = $userPermissions;
 
-        if ($role === 'student' && Schema::hasTable('student_profiles')) {
+        if ($role === 'student') {
             $profile = DB::table('student_profiles')->where('student_id', $user->id)->first();
             if ($profile) {
                 $userArray['designation'] = $profile->designation ? ucfirst($profile->designation) : 'Nova';
@@ -274,7 +270,7 @@ class AuthController extends Controller
         $permList = is_array($userPermissions) ? $userPermissions : [];
         if ($role === 'design_head' || in_array('view-design', $permList, true)) {
             $hasDesignAccess = true;
-        } elseif (Schema::hasTable('design_user_profiles')) {
+        } else {
             $hasDesignAccess = DB::table('design_user_profiles')
                 ->where('user_id', $user->id)
                 ->where('is_active', 1)
@@ -336,21 +332,17 @@ class AuthController extends Controller
             });
         }
 
-        $hasProjects = Schema::hasTable('projects');
-
-        $users = $query->select('id', 'name', 'email', 'role')->take(10)->get()->map(function ($u) use ($hasProjects) {
+        $users = $query->select('id', 'name', 'email', 'role')->take(10)->get()->map(function ($u) {
             $activeProjects = [];
-            if ($u->role === 'faculty' && $hasProjects) {
+            if ($u->role === 'faculty') {
                 $queryProj = DB::table('projects')
                     ->where(function($q) use ($u) {
                         if (Schema::hasColumn('projects', 'faculty_id')) {
                             $q->where('faculty_id', $u->id);
                         }
-                        if (Schema::hasTable('project_faculty')) {
-                            $q->orWhereIn('id', function($sub) use ($u) {
-                                $sub->select('project_id')->from('project_faculty')->where('faculty_id', $u->id);
-                            });
-                        }
+                        $q->orWhereIn('id', function($sub) use ($u) {
+                            $sub->select('project_id')->from('project_faculty')->where('faculty_id', $u->id);
+                        });
                     })
                     ->whereIn('status', ['in_progress', 'accepted', 'active'])
                     ->select('id', 'title', 'status', 'project_type')
@@ -406,7 +398,7 @@ class AuthController extends Controller
 
         // Retrieve teams / projects (finance head oversees finances across all projects, so no team assignment)
         $projects = [];
-        if (Schema::hasTable('projects') && $user->role !== 'finance') {
+        if ($user->role !== 'finance') {
             $projects = DB::table('projects')
                 ->where('created_by', $userId)
                 ->orWhereIn('id', function ($q) use ($userId) {
@@ -426,7 +418,7 @@ class AuthController extends Controller
         }
 
         // Student metadata if applicable
-        if ($user->role === 'student' && Schema::hasTable('student_profiles')) {
+        if ($user->role === 'student') {
             $studentProf = DB::table('student_profiles')->where('student_id', $userId)->first();
             if ($studentProf) {
                 $userArray['course'] = $studentProf->course ?? 'MCA';
@@ -437,7 +429,7 @@ class AuthController extends Controller
         }
 
         // Faculty metadata if applicable
-        if ($user->role === 'faculty' && Schema::hasTable('faculty_profiles')) {
+        if ($user->role === 'faculty') {
             $facProf = DB::table('faculty_profiles')->where('faculty_id', $userId)->first();
             if ($facProf) {
                 $userArray['department'] = $facProf->department ?? 'Computer Applications';
@@ -537,7 +529,7 @@ class AuthController extends Controller
         $profilePerms = is_array($userArray['permissions']) ? $userArray['permissions'] : [];
         if ($user->role === 'design_head' || in_array('view-design', $profilePerms, true)) {
             $hasDesignAccess = true;
-        } elseif (\Illuminate\Support\Facades\Schema::hasTable('design_user_profiles')) {
+        } else {
             $hasDesignAccess = DB::table('design_user_profiles')
                 ->where('user_id', $user->id)
                 ->where('is_active', 1)
@@ -575,31 +567,25 @@ class AuthController extends Controller
             'updated_at' => now(),
         ];
 
-        if (Schema::hasColumn('users', 'bio')) $updateData['bio'] = $validated['bio'] ?? null;
-        if (Schema::hasColumn('users', 'location')) $updateData['location'] = $validated['location'] ?? 'Kochi, India';
-        if (Schema::hasColumn('users', 'department')) $updateData['department'] = $validated['department'] ?? null;
+        $updateData['bio'] = $validated['bio'] ?? null;
+        $updateData['location'] = $validated['location'] ?? 'Kochi, India';
+        $updateData['department'] = $validated['department'] ?? null;
         
         if (array_key_exists('photo_url', $validated) || array_key_exists('avatar', $validated)) {
             $photo = $validated['photo_url'] ?? ($validated['avatar'] ?? null);
             $cleanPhoto = (!empty($photo) && is_string($photo)) ? trim($photo) : null;
-            if (Schema::hasColumn('users', 'profile_photo_path')) {
-                $updateData['profile_photo_path'] = $cleanPhoto;
-            }
-            if (Schema::hasColumn('users', 'avatar')) {
-                $updateData['avatar'] = $cleanPhoto;
-            }
+            $updateData['profile_photo_path'] = $cleanPhoto;
+            $updateData['avatar'] = $cleanPhoto;
         }
 
         DB::table('users')->where('id', $userId)->update($updateData);
 
-        if (Schema::hasTable('audit_logs')) {
-            DB::table('audit_logs')->insert([
-                'user_id' => $userId,
-                'action' => 'Profile Updated',
-                'description' => "User {$validated['name']} updated personal profile details.",
-                'created_at' => now(),
-            ]);
-        }
+        DB::table('audit_logs')->insert([
+            'user_id' => $userId,
+            'action' => 'Profile Updated',
+            'description' => "User {$validated['name']} updated personal profile details.",
+            'created_at' => now(),
+        ]);
 
         $user = DB::table('users')->where('id', $userId)->first();
         $userArray = (array) $user;
@@ -645,14 +631,12 @@ class AuthController extends Controller
             'updated_at' => now(),
         ]);
 
-        if (Schema::hasTable('audit_logs')) {
-            DB::table('audit_logs')->insert([
-                'user_id' => $userId,
-                'action' => 'Password Changed',
-                'description' => "User {$user->name} securely changed account password.",
-                'created_at' => now(),
-            ]);
-        }
+        DB::table('audit_logs')->insert([
+            'user_id' => $userId,
+            'action' => 'Password Changed',
+            'description' => "User {$user->name} securely changed account password.",
+            'created_at' => now(),
+        ]);
 
         return response()->json([
             'status' => 'success',

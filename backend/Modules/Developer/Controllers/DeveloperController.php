@@ -25,17 +25,15 @@ class DeveloperController extends Controller
             return 100;
         }
 
-        if (Schema::hasTable('modules') && Schema::hasTable('tasks')) {
-            $moduleIds = DB::table('modules')->where('project_id', $projectId)->pluck('id');
-            if ($moduleIds->isNotEmpty()) {
-                $totalTasks = DB::table('tasks')->whereIn('module_id', $moduleIds)->count();
-                if ($totalTasks > 0) {
-                    $completedTasks = DB::table('tasks')
-                        ->whereIn('module_id', $moduleIds)
-                        ->whereIn(DB::raw('LOWER(status)'), ['completed', 'done'])
-                        ->count();
-                    return (int) round(($completedTasks / $totalTasks) * 100);
-                }
+        $moduleIds = DB::table('modules')->where('project_id', $projectId)->pluck('id');
+        if ($moduleIds->isNotEmpty()) {
+            $totalTasks = DB::table('tasks')->whereIn('module_id', $moduleIds)->count();
+            if ($totalTasks > 0) {
+                $completedTasks = DB::table('tasks')
+                    ->whereIn('module_id', $moduleIds)
+                    ->whereIn(DB::raw('LOWER(status)'), ['completed', 'done'])
+                    ->count();
+                return (int) round(($completedTasks / $totalTasks) * 100);
             }
         }
 
@@ -44,23 +42,16 @@ class DeveloperController extends Controller
 
     private function logAudit(Request $request, string $action, string $description): void
     {
-        if (!Schema::hasTable('audit_logs')) {
-            return;
-        }
-
         $logData = [
             'action' => $action,
             'description' => $description,
             'created_at' => now(),
         ];
 
-        $canInsert = true;
-        if (Schema::hasColumn('audit_logs', 'user_id')) {
-            $currentUserId = $this->currentUserId($request);
-            $canInsert = $currentUserId && DB::table('users')->where('id', $currentUserId)->exists();
-            if ($canInsert) {
-                $logData['user_id'] = $currentUserId;
-            }
+        $currentUserId = $this->currentUserId($request);
+        $canInsert = $currentUserId && DB::table('users')->where('id', $currentUserId)->exists();
+        if ($canInsert) {
+            $logData['user_id'] = $currentUserId;
         }
 
         if ($canInsert) {
@@ -77,88 +68,76 @@ class DeveloperController extends Controller
      */
     public function getOverview()
     {
-        $hasProjects = Schema::hasTable('projects') && DB::table('projects')->count() > 0;
-        $totalProjects = $hasProjects ? DB::table('projects')->count() : 0;
-        $activeProjects = $hasProjects ? DB::table('projects')->whereIn('status', ['in_progress', 'active', 'accepted'])->count() : 0;
-        $pendingProposals = $hasProjects ? DB::table('projects')->whereIn('status', ['pending', 'proposed'])->count() : 0;
-        
-        $facultyCount = Schema::hasTable('users') ? DB::table('users')->where('role', 'faculty')->count() : 0;
-        $totalStudents = Schema::hasTable('users') ? DB::table('users')->where('role', 'student')->count() : 0;
-        
-        $novaCount = 0;
-        $orbitCount = 0;
-        $sparkCount = 0;
+        $totalProjects = DB::table('projects')->count();
+        $activeProjects = DB::table('projects')->whereIn('status', ['in_progress', 'active', 'accepted'])->count();
+        $pendingProposals = DB::table('projects')->whereIn('status', ['pending', 'proposed'])->count();
 
-        if (Schema::hasTable('student_profiles')) {
-            $novaCount = DB::table('student_profiles')->where('designation', 'nova')->count();
-            $orbitCount = DB::table('student_profiles')->where('designation', 'orbit')->count();
-            $sparkCount = DB::table('student_profiles')->where('designation', 'spark')->count();
-            if ($novaCount + $orbitCount + $sparkCount > 0) {
-                $totalStudents = $novaCount + $orbitCount + $sparkCount;
-            }
+        $facultyCount = DB::table('users')->where('role', 'faculty')->count();
+        $totalStudents = DB::table('users')->where('role', 'student')->count();
+
+        $novaCount = DB::table('student_profiles')->where('designation', 'nova')->count();
+        $orbitCount = DB::table('student_profiles')->where('designation', 'orbit')->count();
+        $sparkCount = DB::table('student_profiles')->where('designation', 'spark')->count();
+        if ($novaCount + $orbitCount + $sparkCount > 0) {
+            $totalStudents = $novaCount + $orbitCount + $sparkCount;
         }
 
-        $totalBudget = ($hasProjects && Schema::hasColumn('projects', 'budget'))
-            ? (float) DB::table('projects')->sum('budget')
-            : 0;
-            
+        $hasProjects = $totalProjects > 0;
+        $totalBudget = $hasProjects ? (float) DB::table('projects')->sum('budget') : 0;
+
         $totalSpent = ($hasProjects && Schema::hasColumn('projects', 'spent'))
             ? (float) DB::table('projects')->sum('spent')
             : 0;
 
         $activeProjectHealth = [];
-        if (Schema::hasTable('projects')) {
-            $dbProjects = DB::table('projects')
-                ->whereIn('status', ['in_progress', 'accepted', 'active'])
-                ->orderBy('created_at', 'desc')
-                ->take(5)
-                ->get();
+        $dbProjects = DB::table('projects')
+            ->whereIn('status', ['in_progress', 'accepted', 'active'])
+            ->orderBy('created_at', 'desc')
+            ->take(5)
+            ->get();
 
-            foreach ($dbProjects as $p) {
-                $facultyName = 'Unassigned';
-                $facultyId = $p->faculty_id ?? null;
-                if (!$facultyId && Schema::hasTable('project_faculty')) {
-                    $facultyId = DB::table('project_faculty')->where('project_id', $p->id)->value('faculty_id');
-                }
-                if ($facultyId) {
-                    $facultyName = DB::table('users')->where('id', $facultyId)->value('name') ?: 'Faculty Member';
-                }
-                
-                $progress = $this->calculateProjectProgress($p->id, $p->status, $p->priority ?? 'normal');
-
-                $activeProjectHealth[] = [
-                    'id' => 'PROJ-' . str_pad($p->id, 3, '0', STR_PAD_LEFT),
-                    'title' => $p->title,
-                    'faculty_name' => $facultyName,
-                    'status' => $p->status,
-                    'progress' => $progress
-                ];
+        foreach ($dbProjects as $p) {
+            $facultyName = 'Unassigned';
+            $facultyId = $p->faculty_id ?? null;
+            if (!$facultyId) {
+                $facultyId = DB::table('project_faculty')->where('project_id', $p->id)->value('faculty_id');
             }
+            if ($facultyId) {
+                $facultyName = DB::table('users')->where('id', $facultyId)->value('name') ?: 'Faculty Member';
+            }
+
+            $progress = $this->calculateProjectProgress($p->id, $p->status, $p->priority ?? 'normal');
+
+            $activeProjectHealth[] = [
+                'id' => 'PROJ-' . str_pad($p->id, 3, '0', STR_PAD_LEFT),
+                'title' => $p->title,
+                'faculty_name' => $facultyName,
+                'status' => $p->status,
+                'progress' => $progress
+            ];
         }
 
         $pendingProposalsList = [];
-        if (Schema::hasTable('projects')) {
-            $dbProps = DB::table('projects')
-                ->whereIn('status', ['proposed', 'pending'])
-                ->orderBy('id', 'desc')
-                ->take(4)
-                ->get();
+        $dbProps = DB::table('projects')
+            ->whereIn('status', ['proposed', 'pending'])
+            ->orderBy('id', 'desc')
+            ->take(4)
+            ->get();
 
-            foreach ($dbProps as $prop) {
-                $pendingProposalsList[] = [
-                    'id' => 'PROP-' . str_pad($prop->id, 3, '0', STR_PAD_LEFT),
-                    'raw_id' => $prop->id,
-                    'title' => $prop->title,
-                    'brought_by' => $prop->brought_by ?: ($prop->client_name ?: 'Partner Department'),
-                    'source_type' => $prop->source_type ?: 'Faculty',
-                    'budget' => (float) ($prop->budget ?: 0),
-                    'expected_timeline' => $prop->expected_timeline ?: '3 Months',
-                    'submitted_date' => $prop->created_at ? date('Y-m-d', strtotime($prop->created_at)) : date('Y-m-d'),
-                    'description' => $prop->requirements ?: 'Project proposal awaiting review.',
-                    'deliverables' => $prop->deliverables ?: 'Architecture blueprint & implementation roadmap.',
-                    'status' => $prop->status
-                ];
-            }
+        foreach ($dbProps as $prop) {
+            $pendingProposalsList[] = [
+                'id' => 'PROP-' . str_pad($prop->id, 3, '0', STR_PAD_LEFT),
+                'raw_id' => $prop->id,
+                'title' => $prop->title,
+                'brought_by' => $prop->brought_by ?: ($prop->client_name ?: 'Partner Department'),
+                'source_type' => $prop->source_type ?: 'Faculty',
+                'budget' => (float) ($prop->budget ?: 0),
+                'expected_timeline' => $prop->expected_timeline ?: '3 Months',
+                'submitted_date' => $prop->created_at ? date('Y-m-d', strtotime($prop->created_at)) : date('Y-m-d'),
+                'description' => $prop->requirements ?: 'Project proposal awaiting review.',
+                'deliverables' => $prop->deliverables ?: 'Architecture blueprint & implementation roadmap.',
+                'status' => $prop->status
+            ];
         }
 
         $deliveryVelocity = [
@@ -205,10 +184,6 @@ class DeveloperController extends Controller
      */
     public function getProjects()
     {
-        if (!Schema::hasTable('projects')) {
-            return response()->json(['status' => 'success', 'data' => []]);
-        }
-
         $perPage = (int) request()->input('per_page', 20);
         $paginator = DB::table('projects')
             ->whereNotIn('status', ['proposed', 'pending'])
@@ -219,7 +194,7 @@ class DeveloperController extends Controller
 
         // 1. Bulk pre-fetch faculty assignments for these projects
         $facultyMap = [];
-        if (!empty($projectIds) && Schema::hasTable('project_faculty')) {
+        if (!empty($projectIds)) {
             $facultyRows = DB::table('project_faculty')
                 ->join('users', 'project_faculty.faculty_id', '=', 'users.id')
                 ->whereIn('project_faculty.project_id', $projectIds)
@@ -235,7 +210,7 @@ class DeveloperController extends Controller
 
         // 2. Bulk pre-fetch student assignments for these projects
         $studentsMap = [];
-        if (!empty($projectIds) && Schema::hasTable('project_student')) {
+        if (!empty($projectIds)) {
             $studentRows = DB::table('project_student')
                 ->join('users', 'project_student.student_id', '=', 'users.id')
                 ->whereIn('project_student.project_id', $projectIds)
@@ -253,7 +228,7 @@ class DeveloperController extends Controller
 
         // 3. Bulk pre-fetch task progress for these projects
         $progressMap = [];
-        if (!empty($projectIds) && Schema::hasTable('modules') && Schema::hasTable('tasks')) {
+        if (!empty($projectIds)) {
             $taskCounts = DB::table('modules')
                 ->join('tasks', 'modules.id', '=', 'tasks.module_id')
                 ->whereIn('modules.project_id', $projectIds)
@@ -329,10 +304,6 @@ class DeveloperController extends Controller
      */
     public function getProposals()
     {
-        if (!Schema::hasTable('projects')) {
-            return response()->json(['status' => 'success', 'data' => []]);
-        }
-
         $perPage = (int) request()->input('per_page', 20);
         $paginator = DB::table('projects')
             ->whereIn('status', ['proposed', 'pending'])
@@ -384,49 +355,33 @@ class DeveloperController extends Controller
      */
     public function getFinanceSummary()
     {
-        $hasProjects = Schema::hasTable('projects');
-        $totalBudget = 0;
-        $totalSpent = 0;
-
-        if ($hasProjects) {
-            $totalBudget = Schema::hasColumn('projects', 'budget') ? (float) DB::table('projects')->sum('budget') : 0;
-            $totalSpent = Schema::hasColumn('projects', 'spent') ? (float) DB::table('projects')->sum('spent') : 0;
-        }
+        $totalBudget = (float) DB::table('projects')->sum('budget');
+        $totalSpent = Schema::hasColumn('projects', 'spent') ? (float) DB::table('projects')->sum('spent') : 0;
 
         $stipendsDisbursed = 0;
         if (Schema::hasTable('stipends')) {
             $stipendsDisbursed = (float) DB::table('stipends')->where('status', 'disbursed')->sum('amount');
         }
 
-        $novaTotal = 0;
-        $orbitTotal = 0;
-        $sparkTotal = 0;
+        $novaCount = DB::table('student_profiles')->where('designation', 'nova')->count();
+        $orbitCount = DB::table('student_profiles')->where('designation', 'orbit')->count();
+        $sparkCount = DB::table('student_profiles')->where('designation', 'spark')->count();
 
-        if (Schema::hasTable('student_profiles')) {
-            $novaCount = DB::table('student_profiles')->where('designation', 'nova')->count();
-            $orbitCount = DB::table('student_profiles')->where('designation', 'orbit')->count();
-            $sparkCount = DB::table('student_profiles')->where('designation', 'spark')->count();
-
-            $novaTotal = $novaCount * 5000;
-            $orbitTotal = $orbitCount * 3000;
-            $sparkTotal = $sparkCount * 1500;
-        }
+        $novaTotal = $novaCount * 5000;
+        $orbitTotal = $orbitCount * 3000;
+        $sparkTotal = $sparkCount * 1500;
 
         if ($stipendsDisbursed == 0) {
             $stipendsDisbursed = $novaTotal + $orbitTotal + $sparkTotal;
         }
 
-        $pendingInvoices = 0;
-        $pendingInvoiceAmount = 0;
-        if (Schema::hasTable('invoices')) {
-            $invQuery = DB::table('invoices');
-            if (Schema::hasColumn('invoices', 'status')) {
-                $invQuery->whereIn('status', ['pending', 'unpaid']);
-            }
-            $pendingInvoices = $invQuery->count();
-            $amountCol = Schema::hasColumn('invoices', 'amount') ? 'amount' : (Schema::hasColumn('invoices', 'amount_before_gst') ? 'amount_before_gst' : null);
-            $pendingInvoiceAmount = $amountCol ? (float) DB::table('invoices')->sum($amountCol) : 0;
+        $invQuery = DB::table('invoices');
+        if (Schema::hasColumn('invoices', 'status')) {
+            $invQuery->whereIn('status', ['pending', 'unpaid']);
         }
+        $pendingInvoices = $invQuery->count();
+        $amountCol = Schema::hasColumn('invoices', 'amount') ? 'amount' : 'amount_before_gst';
+        $pendingInvoiceAmount = (float) DB::table('invoices')->sum($amountCol);
 
         return response()->json([
             'status' => 'success',
@@ -450,10 +405,6 @@ class DeveloperController extends Controller
      */
     public function getClientRequirements()
     {
-        if (!Schema::hasTable('projects')) {
-            return response()->json(['status' => 'success', 'data' => []]);
-        }
-
         $requirements = DB::table('projects')
             ->select('id', 'title', 'client_name', 'contact_email', 'contact_phone', 'source_type', 'brought_by', 'budget', 'expected_timeline', 'deliverables', 'created_at')
             ->orderBy('id', 'desc')
@@ -524,7 +475,7 @@ class DeveloperController extends Controller
 
         // Bulk pre-fetch assigned projects for these students
         $assignedProjectsMap = [];
-        if (!empty($userIds) && Schema::hasTable('project_student')) {
+        if (!empty($userIds)) {
             $rows = DB::table('project_student')
                 ->join('projects', 'project_student.project_id', '=', 'projects.id')
                 ->whereIn('project_student.student_id', $userIds)
@@ -537,7 +488,7 @@ class DeveloperController extends Controller
 
         // Bulk pre-fetch task counts for these students
         $taskCountsMap = [];
-        if (!empty($userIds) && Schema::hasTable('tasks')) {
+        if (!empty($userIds)) {
             $taskRows = DB::table('tasks')
                 ->whereIn('assigned_to', $userIds)
                 ->select(
@@ -612,9 +563,7 @@ class DeveloperController extends Controller
             return response()->json(['error' => 'Student not found'], 404);
         }
 
-        $profile = Schema::hasTable('student_profiles')
-            ? DB::table('student_profiles')->where('student_id', $userId)->first()
-            : null;
+        $profile = DB::table('student_profiles')->where('student_id', $userId)->first();
 
         $designation = strtolower($profile?->designation ?: '');
         if ($designation === 'nova' || stripos($user->name, 'nova') !== false) {
@@ -625,14 +574,11 @@ class DeveloperController extends Controller
             $track = 'Orbit';
         }
 
-        $assignedProjects = collect();
-        if (Schema::hasTable('project_student')) {
-            $assignedProjects = DB::table('project_student')
-                ->join('projects', 'project_student.project_id', '=', 'projects.id')
-                ->where('project_student.student_id', $user->id)
-                ->select('projects.id', 'projects.title', 'projects.status', 'projects.faculty_id', 'project_student.role')
-                ->get();
-        }
+        $assignedProjects = DB::table('project_student')
+            ->join('projects', 'project_student.project_id', '=', 'projects.id')
+            ->where('project_student.student_id', $user->id)
+            ->select('projects.id', 'projects.title', 'projects.status', 'projects.faculty_id', 'project_student.role')
+            ->get();
 
         $studentMentor = 'Dr. Manoj Kumar';
         $detailedProjects = $assignedProjects->map(function ($p) use (&$studentMentor) {
@@ -651,25 +597,22 @@ class DeveloperController extends Controller
             ];
         });
 
-        $tasks = collect();
-        if (Schema::hasTable('tasks')) {
-            $tasks = DB::table('tasks')
-                ->leftJoin('projects', 'tasks.project_id', '=', 'projects.id')
-                ->where('tasks.assigned_to', $user->id)
-                ->select('tasks.id', 'tasks.title', 'tasks.status', 'tasks.priority', 'tasks.due_date', 'projects.title as project_title')
-                ->orderBy('tasks.id', 'desc')
-                ->get()
-                ->map(function ($t) {
-                    return [
-                        'id' => 'TSK-' . str_pad($t->id, 3, '0', STR_PAD_LEFT),
-                        'title' => $t->title,
-                        'project' => $t->project_title ?: 'Active Sprint',
-                        'status' => ucfirst(str_replace('_', ' ', strtolower($t->status ?: 'In Progress'))),
-                        'priority' => ucfirst($t->priority ?: 'Normal'),
-                        'due' => $t->due_date ?: date('Y-m-d', strtotime('+7 days'))
-                    ];
-                });
-        }
+        $tasks = DB::table('tasks')
+            ->leftJoin('projects', 'tasks.project_id', '=', 'projects.id')
+            ->where('tasks.assigned_to', $user->id)
+            ->select('tasks.id', 'tasks.title', 'tasks.status', 'tasks.priority', 'tasks.due_date', 'projects.title as project_title')
+            ->orderBy('tasks.id', 'desc')
+            ->get()
+            ->map(function ($t) {
+                return [
+                    'id' => 'TSK-' . str_pad($t->id, 3, '0', STR_PAD_LEFT),
+                    'title' => $t->title,
+                    'project' => $t->project_title ?: 'Active Sprint',
+                    'status' => ucfirst(str_replace('_', ' ', strtolower($t->status ?: 'In Progress'))),
+                    'priority' => ucfirst($t->priority ?: 'Normal'),
+                    'due' => $t->due_date ?: date('Y-m-d', strtotime('+7 days'))
+                ];
+            });
 
         $totalTasks = count($tasks);
         $completedTasks = $tasks->filter(fn($t) => in_array(strtolower($t['status']), ['completed', 'done']))->count();
@@ -740,16 +683,14 @@ class DeveloperController extends Controller
             if (Schema::hasColumn('projects', 'faculty_id')) {
                 DB::table('projects')->where('id', $proposalId)->update(['faculty_id' => $request->faculty_id]);
             }
-            if (Schema::hasTable('project_faculty')) {
-                DB::table('project_faculty')->where('project_id', $proposalId)->delete();
-                DB::table('project_faculty')->insert([
-                    'project_id' => $proposalId,
-                    'faculty_id' => $request->faculty_id,
-                    'assigned_date' => now()->toDateString(),
-                    'created_at' => now(),
-                    'updated_at' => now(),
-                ]);
-            }
+            DB::table('project_faculty')->where('project_id', $proposalId)->delete();
+            DB::table('project_faculty')->insert([
+                'project_id' => $proposalId,
+                'faculty_id' => $request->faculty_id,
+                'assigned_date' => now()->toDateString(),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
         }
 
         $this->logAudit(
@@ -841,16 +782,14 @@ class DeveloperController extends Controller
             DB::table('projects')->where('id', $projectId)->update(['faculty_id' => $request->faculty_id]);
         }
 
-        if (Schema::hasTable('project_faculty')) {
-            DB::table('project_faculty')->where('project_id', $projectId)->delete();
-            DB::table('project_faculty')->insert([
-                'project_id' => $projectId,
-                'faculty_id' => $request->faculty_id,
-                'assigned_date' => now()->toDateString(),
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
-        }
+        DB::table('project_faculty')->where('project_id', $projectId)->delete();
+        DB::table('project_faculty')->insert([
+            'project_id' => $projectId,
+            'faculty_id' => $request->faculty_id,
+            'assigned_date' => now()->toDateString(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
 
         $this->logAudit(
             $request,
@@ -874,10 +813,6 @@ class DeveloperController extends Controller
      */
     public function getAuditLogs()
     {
-        if (!Schema::hasTable('audit_logs')) {
-            return response()->json(['status' => 'success', 'data' => []]);
-        }
-
         $perPage = (int) request()->input('per_page', 20);
         $paginator = DB::table('audit_logs')
             ->leftJoin('users', 'audit_logs.user_id', '=', 'users.id')
@@ -929,51 +864,33 @@ class DeveloperController extends Controller
      */
     public function getFaculties()
     {
-        $hasProjects = Schema::hasTable('projects');
-        $hasProfiles = Schema::hasTable('faculty_profiles');
-
-        $query = DB::table('users')->where('users.role', 'faculty');
-        if ($hasProfiles) {
-            $query->leftJoin('faculty_profiles', 'users.id', '=', 'faculty_profiles.faculty_id')
-                ->select(
-                    'users.id',
-                    'users.name',
-                    'users.email',
-                    'users.role',
-                    DB::raw('COALESCE(faculty_profiles.department, "Computer Applications") as department'),
-                    DB::raw('COALESCE(faculty_profiles.designation, "Faculty Member") as designation')
-                );
-        } else {
-            $query->select(
+        $faculties = DB::table('users')
+            ->where('users.role', 'faculty')
+            ->leftJoin('faculty_profiles', 'users.id', '=', 'faculty_profiles.faculty_id')
+            ->select(
                 'users.id',
                 'users.name',
                 'users.email',
                 'users.role',
-                DB::raw('"Computer Applications" as department'),
-                DB::raw('"Faculty Member" as designation')
-            );
-        }
-
-        $faculties = $query->get()->map(function ($f) use ($hasProjects) {
-            $activeProjects = [];
-            if ($hasProjects) {
-                $queryProj = DB::table('projects')
-                    ->where(function($q) use ($f) {
+                DB::raw('COALESCE(faculty_profiles.department, "Computer Applications") as department'),
+                DB::raw('COALESCE(faculty_profiles.designation, "Faculty Member") as designation')
+            )
+            ->get()
+            ->map(function ($f) {
+                $activeProjects = DB::table('projects')
+                    ->where(function ($q) use ($f) {
                         if (Schema::hasColumn('projects', 'faculty_id')) {
                             $q->where('faculty_id', $f->id);
                         }
-                        if (Schema::hasTable('project_faculty')) {
-                            $q->orWhereIn('id', function($sub) use ($f) {
-                                $sub->select('project_id')->from('project_faculty')->where('faculty_id', $f->id);
-                            });
-                        }
+                        $q->orWhereIn('id', function ($sub) use ($f) {
+                            $sub->select('project_id')->from('project_faculty')->where('faculty_id', $f->id);
+                        });
                     })
                     ->whereIn('status', ['in_progress', 'accepted', 'active'])
                     ->select('id', 'title', 'status', 'project_type')
-                    ->distinct();
-
-                $activeProjects = $queryProj->get()
-                    ->map(function($p) {
+                    ->distinct()
+                    ->get()
+                    ->map(function ($p) {
                         return [
                             'id' => $p->id,
                             'title' => $p->title,
@@ -982,8 +899,8 @@ class DeveloperController extends Controller
                         ];
                     })
                     ->toArray();
-            }
-            return [
+
+                return [
                 'id' => (string) $f->id,
                 'name' => $f->name,
                 'email' => $f->email,

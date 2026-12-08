@@ -41,18 +41,16 @@ class DesignController extends Controller
      */
     protected function logAudit($ticketId, $userId, $action, $prev = null, $new = null, $reason = null)
     {
-        if (Schema::hasTable('design_audit_logs')) {
-            DB::table('design_audit_logs')->insert([
-                'ticket_id' => $ticketId,
-                'user_id' => $userId ?? 17,
-                'action' => $action,
-                'previous_value' => is_array($prev) ? json_encode($prev) : (string)$prev,
-                'new_value' => is_array($new) ? json_encode($new) : (string)$new,
-                'reason' => $reason,
-                'created_at' => Carbon::now(),
-                'updated_at' => Carbon::now(),
-            ]);
-        }
+        DB::table('design_audit_logs')->insert([
+            'ticket_id' => $ticketId,
+            'user_id' => $userId ?? 17,
+            'action' => $action,
+            'previous_value' => is_array($prev) ? json_encode($prev) : (string)$prev,
+            'new_value' => is_array($new) ? json_encode($new) : (string)$new,
+            'reason' => $reason,
+            'created_at' => Carbon::now(),
+            'updated_at' => Carbon::now(),
+        ]);
     }
 
     /**
@@ -60,7 +58,7 @@ class DesignController extends Controller
      */
     protected function notifyUser($ticketId, $userId, $event, $title, $message)
     {
-        if ($userId && Schema::hasTable('notifications')) {
+        if ($userId) {
             $userExists = DB::table('users')->where('id', $userId)->exists();
             if ($userExists) {
                 $urgency = 'normal';
@@ -179,6 +177,8 @@ class DesignController extends Controller
                 'requesters.email as requester_email',
                 'designers.name as assigned_to_name',
                 'design_versions.file_url as current_preview_url',
+                'design_versions.file_name as current_version_file_name',
+                'design_versions.file_type as current_version_file_type',
                 'design_versions.version_number as current_version_number'
             );
 
@@ -213,7 +213,7 @@ class DesignController extends Controller
             });
         }
 
-        $tickets = $query->orderBy('design_tickets.created_at', 'desc')->get();
+        $tickets = $query->orderByRaw('COALESCE(design_tickets.updated_at, design_tickets.created_at) DESC')->get();
 
         // Decode JSON fields
         $tickets->transform(function ($item) {
@@ -407,7 +407,7 @@ class DesignController extends Controller
 
         // Fetch brand kit guidelines if applicable
         $brandKit = null;
-        if (Schema::hasTable('design_brand_kits') && !empty($ticket->brand_kit_name)) {
+        if (!empty($ticket->brand_kit_name)) {
             $brandKit = DB::table('design_brand_kits')
                 ->where('name', $ticket->brand_kit_name)
                 ->orWhere('name', 'like', "%{$ticket->brand_kit_name}%")
@@ -727,7 +727,7 @@ class DesignController extends Controller
             else $fileType = 'archive';
 
             $path = $uploaded->store('design_deliverables', 'public');
-            $fileUrl = Storage::disk('public')->url($path);
+            $fileUrl = '/storage/' . ltrim($path, '/');
         } elseif (!empty($fileUrl)) {
             if (!filter_var($fileUrl, FILTER_VALIDATE_URL) && !str_starts_with($fileUrl, '/')) {
                 return response()->json(['status' => 'error', 'message' => 'A valid deliverable file or URL is required.'], 422);
@@ -1394,9 +1394,7 @@ class DesignController extends Controller
     {
         $projects = DB::table('projects')->select('id', 'title', 'client_name')->get();
 
-        $dbKits = Schema::hasTable('design_brand_kits') 
-            ? DB::table('design_brand_kits')->orderBy('id', 'asc')->get() 
-            : collect([]);
+        $dbKits = DB::table('design_brand_kits')->orderBy('id', 'asc')->get();
 
         $brandKits = [];
         foreach ($dbKits as $k) {
@@ -1821,7 +1819,7 @@ class DesignController extends Controller
         ]);
 
         // Student Profile (if student designer)
-        if ($isStudent && Schema::hasTable('student_profiles')) {
+        if ($isStudent) {
             DB::table('student_profiles')->insert([
                 'student_id' => $userId,
                 'course' => $validated['course'] ?? 'MCA',

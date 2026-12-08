@@ -5,7 +5,6 @@ namespace Modules\Auth\Middleware;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 
 class JwtMiddleware
 {
@@ -33,8 +32,11 @@ class JwtMiddleware
                 
                 if (isset($payload['exp']) && $payload['exp'] >= time()) {
                     $userId = $payload['sub'] ?? null;
-                    if ($userId && Schema::hasTable('users')) {
-                        $freshUser = DB::table('users')->where('id', $userId)->first();
+                    if ($userId) {
+                        $freshUser = DB::table('users')
+                            ->select('id', 'role', 'status', 'permissions')
+                            ->where('id', $userId)
+                            ->first();
 
                         if (!$freshUser) {
                             return response()->json(['status' => 'User no longer exists', 'error' => 'Unauthorized'], 401);

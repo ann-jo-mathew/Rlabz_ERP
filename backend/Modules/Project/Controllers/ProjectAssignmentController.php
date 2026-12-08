@@ -112,25 +112,21 @@ class ProjectAssignmentController extends Controller
             ]);
         }
 
-        if (Schema::hasTable('project_faculty')) {
-            DB::table('project_faculty')->where('project_id', $projectId)->delete();
-            DB::table('project_faculty')->insert([
-                'project_id' => $projectId,
-                'faculty_id' => $request->faculty_id,
-                'assigned_date' => now()->toDateString(),
-                'created_at' => now(),
-                'updated_at' => now()
-            ]);
-        }
+        DB::table('project_faculty')->where('project_id', $projectId)->delete();
+        DB::table('project_faculty')->insert([
+            'project_id' => $projectId,
+            'faculty_id' => $request->faculty_id,
+            'assigned_date' => now()->toDateString(),
+            'created_at' => now(),
+            'updated_at' => now()
+        ]);
 
-        if (Schema::hasTable('audit_logs')) {
-            DB::table('audit_logs')->insert([
-                'action' => 'Faculty Assigned',
-                'description' => "Assigned {$facultyName} (ID: {$request->faculty_id}) to project {$projectId}.",
-                'user_id' => $this->getUserId($request) ?? 1,
-                'created_at' => now(),
-            ]);
-        }
+        DB::table('audit_logs')->insert([
+            'action' => 'Faculty Assigned',
+            'description' => "Assigned {$facultyName} (ID: {$request->faculty_id}) to project {$projectId}.",
+            'user_id' => $this->getUserId($request) ?? 1,
+            'created_at' => now(),
+        ]);
 
         return response()->json([
             'status' => 'success',
@@ -159,60 +155,56 @@ class ProjectAssignmentController extends Controller
             return response()->json(['error' => 'Selected user is not a student'], 422);
         }
 
-        if (Schema::hasTable('project_student')) {
-            $alreadyOnProject = DB::table('project_student')
-                ->where('project_id', $projectId)
-                ->where('student_id', $request->student_id)
-                ->exists();
-            if ($alreadyOnProject) {
-                return response()->json(['error' => 'Student is already assigned to this project'], 422);
-            }
+        $alreadyOnProject = DB::table('project_student')
+            ->where('project_id', $projectId)
+            ->where('student_id', $request->student_id)
+            ->exists();
+        if ($alreadyOnProject) {
+            return response()->json(['error' => 'Student is already assigned to this project'], 422);
+        }
 
-            $legacyRoles = ['project_lead', 'developer', 'designer', 'tester', 'other'];
-            $allowedRoles = array_merge(self::ASSIGNABLE_STUDENT_ROLES, $legacyRoles);
-            $submittedVal = strtolower(trim((string) ($request->role ?: $request->designation ?: '')));
-            $submittedRole = in_array($submittedVal, $allowedRoles, true) ? $submittedVal : null;
+        $legacyRoles = ['project_lead', 'developer', 'designer', 'tester', 'other'];
+        $allowedRoles = array_merge(self::ASSIGNABLE_STUDENT_ROLES, $legacyRoles);
+        $submittedVal = strtolower(trim((string) ($request->role ?: $request->designation ?: '')));
+        $submittedRole = in_array($submittedVal, $allowedRoles, true) ? $submittedVal : null;
 
-            $existingRole = StudentRole::where('student_id', $request->student_id)->first();
-            if ($existingRole && $submittedRole && in_array($submittedRole, self::ASSIGNABLE_STUDENT_ROLES, true) && !in_array($existingRole->role, self::ASSIGNABLE_STUDENT_ROLES, true)) {
-                $existingRole->update(['role' => $submittedRole]);
-            } elseif ($existingRole && $submittedRole && $existingRole->role !== $submittedRole) {
-                $label = ucwords(str_replace('_', ' ', $existingRole->role));
-                return response()->json([
-                    'error' => "This student's role is already set to \"{$label}\" and cannot be changed by assigning them to a new project.",
-                ], 422);
-            }
+        $existingRole = StudentRole::where('student_id', $request->student_id)->first();
+        if ($existingRole && $submittedRole && in_array($submittedRole, self::ASSIGNABLE_STUDENT_ROLES, true) && !in_array($existingRole->role, self::ASSIGNABLE_STUDENT_ROLES, true)) {
+            $existingRole->update(['role' => $submittedRole]);
+        } elseif ($existingRole && $submittedRole && $existingRole->role !== $submittedRole) {
+            $label = ucwords(str_replace('_', ' ', $existingRole->role));
+            return response()->json([
+                'error' => "This student's role is already set to \"{$label}\" and cannot be changed by assigning them to a new project.",
+            ], 422);
+        }
 
-            $role = $existingRole?->role ?? $submittedRole ?? 'orbit';
+        $role = $existingRole?->role ?? $submittedRole ?? 'orbit';
 
-            if (!$existingRole) {
-                StudentRole::create([
-                    'student_id' => $request->student_id,
-                    'role' => $role,
-                ]);
-            }
-
-            DB::table('project_student')->insert([
-                'project_id' => $projectId,
+        if (!$existingRole) {
+            StudentRole::create([
                 'student_id' => $request->student_id,
                 'role' => $role,
-                'assigned_date' => $request->assigned_date ?: now()->toDateString(),
-                'created_at' => now(),
-                'updated_at' => now()
             ]);
-
-            if (Schema::hasTable('notifications')) {
-                $roleLabel = ucfirst(str_replace('_', ' ', $role));
-                DB::table('notifications')->insert([
-                    'user_id' => $request->student_id,
-                    'type' => 'project_assigned',
-                    'message' => "Assigned you to project '{$project->title}' as {$roleLabel}.",
-                    'is_read' => 0,
-                    'created_at' => now(),
-                    'updated_at' => now(),
-                ]);
-            }
         }
+
+        DB::table('project_student')->insert([
+            'project_id' => $projectId,
+            'student_id' => $request->student_id,
+            'role' => $role,
+            'assigned_date' => $request->assigned_date ?: now()->toDateString(),
+            'created_at' => now(),
+            'updated_at' => now()
+        ]);
+
+        $roleLabel = ucfirst(str_replace('_', ' ', $role));
+        DB::table('notifications')->insert([
+            'user_id' => $request->student_id,
+            'type' => 'project_assigned',
+            'message' => "Assigned you to project '{$project->title}' as {$roleLabel}.",
+            'is_read' => 0,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
 
         return response()->json([
             'status' => 'success',
