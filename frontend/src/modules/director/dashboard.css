@@ -377,123 +377,97 @@
 .director-kpi-card {
   position: relative;
   overflow: hidden;
-  border-radius: 20px;
-  padding: 1.25rem 1.15rem;
-    background: var(--bg-card);
-  min-height: 185px;
-  box-shadow: 0 8px 24px -4px rgba(0, 0, 0, 0.14), 0 4px 12px -2px rgba(0, 0, 0, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  border-radius: var(--radius-lg, 16px);
+  padding: 1.4rem 1.6rem;
+  color: #ffffff;
+  background: linear-gradient(135deg, #064e3b 0%, #059669 100%);
+  min-height: 175px;
+  border: none;
+  box-shadow: 0 4px 14px rgba(5, 150, 105, 0.25);
+  transition: var(--transition, all 0.25s cubic-bezier(0.4, 0, 0.2, 1));
 }
 
-/* Organic Background Wave Design (Matching Reference Card) */
+/* Circular top-right accent matching Finance .fin-kpi-card */
 .director-kpi-card::after {
   content: '';
   position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  border-radius: 20px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 180' fill='none' preserveAspectRatio='none'%3E%3Cpath d='M150 0 C190 35 245 22 300 8 L300 0 Z' fill='rgba(255,255,255,0.06)'/%3E%3Cpath d='M70 180 C130 135 185 145 235 120 C270 102 290 85 300 75 L300 180 Z' fill='rgba(255,255,255,0.06)'/%3E%3Cpath d='M140 180 C185 148 225 152 260 130 C280 118 292 108 300 100 L300 180 Z' fill='rgba(255,255,255,0.04)'/%3E%3C/svg%3E");
-  background-size: 100% 100%;
-  background-repeat: no-repeat;
+  top: -30px;
+  right: -30px;
+  width: 110px;
+  height: 110px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+  background-image: none;
   pointer-events: none;
   z-index: 0;
-  transition: transform 0.35s ease, opacity 0.3s ease;
 }
 
 .director-kpi-card:hover::after {
-  transform: scale(1.03);
+  transform: none;
 }
 
 .director-kpi-card:hover {
-  transform: translateY(-4px);
-  box-shadow: 0 16px 32px rgba(0, 0, 0, 0.25);
+  transform: translateY(-3px);
+  box-shadow: var(--shadow-lg, 0 10px 25px rgba(0, 0, 0, 0.15));
 }
 
 .director-kpi-card .kpi-watermark {
   display: none !important;
 }
 
-/* Card 1: Balanced Deep Sidebar Green (Kept as is) */
+/* Finance Palette Equivalents */
 .director-kpi-card.kpi-sidebar-primary,
 .director-kpi-grid > .director-kpi-card:first-child {
-  background: linear-gradient(145deg, var(--primary-hover) 0%, var(--primary) 100%) !important;
-  border: 1px solid rgba(255, 255, 255, 0.18) !important;
-  border-radius: 20px !important;
-  box-shadow: 0 8px 24px -4px rgba(4, 120, 87, 0.32) !important;
+  background: linear-gradient(135deg, #064e3b 0%, #059669 100%) !important;
+  border: none !important;
+  border-radius: var(--radius-lg, 16px) !important;
+  box-shadow: 0 4px 14px rgba(5, 150, 105, 0.25) !important;
+}
+
+.director-kpi-card.kpi-teal {
+  background: linear-gradient(135deg, #00897B, #00796B) !important;
+  border: none !important;
+  border-radius: var(--radius-lg, 16px) !important;
+  box-shadow: 0 4px 14px rgba(0, 137, 123, 0.25) !important;
+}
+
+.director-kpi-card.kpi-indigo {
+  background: linear-gradient(135deg, #6366f1, #4f46e5) !important;
+  border: none !important;
+  border-radius: var(--radius-lg, 16px) !important;
+  box-shadow: 0 4px 14px rgba(99, 102, 241, 0.25) !important;
+}
+
+.director-kpi-card.kpi-blue {
+  background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 100%) !important;
+  border: none !important;
+  border-radius: var(--radius-lg, 16px) !important;
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.25) !important;
+}
+
+.director-kpi-card.kpi-amber {
+  background: linear-gradient(135deg, #f59e0b, #d97706) !important;
+  border: none !important;
+  border-radius: var(--radius-lg, 16px) !important;
+  box-shadow: 0 4px 14px rgba(245, 158, 11, 0.25) !important;
+}
+
+.director-kpi-card.kpi-crimson {
+  background: linear-gradient(135deg, #ef4444, #dc2626) !important;
+  border: none !important;
+  border-radius: var(--radius-lg, 16px) !important;
+  box-shadow: 0 4px 14px rgba(239, 68, 68, 0.25) !important;
 }
 
 .director-kpi-card.kpi-sidebar-primary:hover,
-.director-kpi-grid > .director-kpi-card:first-child:hover {
-  border-color: rgba(255, 255, 255, 0.35) !important;
-  box-shadow: 0 14px 28px rgba(4, 120, 87, 0.42) !important;
-}
-
-/* Card 2: Material Teal (Pending Proposals) */
-.director-kpi-card.kpi-teal {
-  background: linear-gradient(135deg, #00897B 0%, #00796B 100%) !important;
-  border: 1px solid rgba(255, 255, 255, 0.18) !important;
-  border-radius: 20px !important;
-  box-shadow: 0 8px 24px -4px rgba(0, 150, 136, 0.32) !important;
-}
-
-.director-kpi-card.kpi-teal:hover {
-  border-color: rgba(255, 255, 255, 0.35) !important;
-  box-shadow: 0 14px 28px rgba(0, 150, 136, 0.42) !important;
-}
-
-/* Card 3: Royal Indigo/Purple (Student Talent Pool) */
-.director-kpi-card.kpi-indigo {
-  background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%) !important;
-  border: 1px solid rgba(255, 255, 255, 0.18) !important;
-  border-radius: 20px !important;
-  box-shadow: 0 8px 24px -4px rgba(99, 102, 241, 0.32) !important;
-}
-
-.director-kpi-card.kpi-indigo:hover {
-  border-color: rgba(255, 255, 255, 0.35) !important;
-  box-shadow: 0 14px 28px rgba(99, 102, 241, 0.42) !important;
-}
-
-/* Vibrant Blue (Disbursed Expenditures) */
-.director-kpi-card.kpi-blue {
-  background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%) !important;
-  border: 1px solid rgba(255, 255, 255, 0.18) !important;
-  border-radius: 20px !important;
-  box-shadow: 0 8px 24px -4px rgba(2, 132, 199, 0.32) !important;
-}
-
-.director-kpi-card.kpi-blue:hover {
-  border-color: rgba(255, 255, 255, 0.35) !important;
-  box-shadow: 0 14px 28px rgba(2, 132, 199, 0.42) !important;
-}
-
-/* Card 4: Warm Amber/Orange (Sanctioned Capital) */
-.director-kpi-card.kpi-amber {
-  background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%) !important;
-  border: 1px solid rgba(255, 255, 255, 0.18) !important;
-  border-radius: 20px !important;
-  box-shadow: 0 8px 24px -4px rgba(245, 158, 11, 0.32) !important;
-}
-
-.director-kpi-card.kpi-amber:hover {
-  border-color: rgba(255, 255, 255, 0.35) !important;
-  box-shadow: 0 14px 28px rgba(245, 158, 11, 0.42) !important;
-}
-
-/* Card 5: Crimson/Coral Red (Faculty Mentorship) */
-.director-kpi-card.kpi-crimson {
-  background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%) !important;
-  border: 1px solid rgba(255, 255, 255, 0.18) !important;
-  border-radius: 20px !important;
-  box-shadow: 0 8px 24px -4px rgba(239, 68, 68, 0.32) !important;
-}
-
+.director-kpi-grid > .director-kpi-card:first-child:hover,
+.director-kpi-card.kpi-teal:hover,
+.director-kpi-card.kpi-indigo:hover,
+.director-kpi-card.kpi-blue:hover,
+.director-kpi-card.kpi-amber:hover,
 .director-kpi-card.kpi-crimson:hover {
-  border-color: rgba(255, 255, 255, 0.35) !important;
-  box-shadow: 0 14px 28px rgba(239, 68, 68, 0.42) !important;
+  border: none !important;
+  box-shadow: var(--shadow-lg, 0 10px 25px rgba(0, 0, 0, 0.16)) !important;
 }
 
 /* Base High-Contrast Fallback for Plain Unstyled Cards */
@@ -521,12 +495,13 @@
 /* Universal High-Contrast Inner Typography & Readability */
 :is(.director-kpi-grid > .director-kpi-card:first-child, .director-kpi-card.kpi-sidebar-primary, .director-kpi-card.kpi-teal, .director-kpi-card.kpi-blue, .director-kpi-card.kpi-indigo, .director-kpi-card.kpi-amber, .director-kpi-card.kpi-crimson, .director-kpi-card[class*=" kpi-"]) .director-kpi-title {
   color: #ffffff !important;
-  font-size: 0.90rem !important;
-  font-weight: 750 !important;
-  letter-spacing: -0.01em !important;
+  font-size: 0.78rem !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.06em !important;
   line-height: 1.25 !important;
-  text-transform: none !important;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.45) !important;
+  text-transform: uppercase !important;
+  opacity: 0.85 !important;
+  text-shadow: none !important;
 }
 
 :is(.director-kpi-grid > .director-kpi-card:first-child, .director-kpi-card.kpi-sidebar-primary, .director-kpi-card.kpi-teal, .director-kpi-card.kpi-blue, .director-kpi-card.kpi-indigo, .director-kpi-card.kpi-amber, .director-kpi-card.kpi-crimson, .director-kpi-card[class*=" kpi-"]) .kpi-micro-pill {
@@ -556,11 +531,11 @@
 
 :is(.director-kpi-grid > .director-kpi-card:first-child, .director-kpi-card.kpi-sidebar-primary, .director-kpi-card.kpi-teal, .director-kpi-card.kpi-blue, .director-kpi-card.kpi-indigo, .director-kpi-card.kpi-amber, .director-kpi-card.kpi-crimson, .director-kpi-card[class*=" kpi-"]) .director-kpi-value {
   color: #ffffff !important;
-  font-size: 2.15rem !important;
-  font-weight: 850 !important;
-  line-height: 1.15 !important;
-  margin: 0.45rem 0 0.25rem 0 !important;
-  text-shadow: 0 2px 5px rgba(0, 0, 0, 0.4) !important;
+  font-size: 1.85rem !important;
+  font-weight: 800 !important;
+  line-height: 1.1 !important;
+  margin: 0.4rem 0 0.25rem 0 !important;
+  text-shadow: none !important;
   letter-spacing: -0.02em !important;
 }
 

@@ -1,6 +1,6 @@
 import { API_BASE } from '@/core/config/api.js';
 import { updateDesignSidebar } from '../layouts/DesignLayout.js';
-import { openTicketStudioModal, getStatusBadge, getPriorityBadge, getBallBadge } from '../utils/ticketModal.js';
+import { openTicketStudioModal, getStatusBadge, getPriorityBadge, getBallBadge, renderProjectBadge } from '../utils/ticketModal.js';
 import '../design.css';
 
 export async function DesignDashboard(route, router) {
@@ -87,22 +87,22 @@ export async function DesignDashboard(route, router) {
 
     <!-- KPI Metrics Strip (Finance Styled) -->
     <div class="fin-kpi-strip">
-      <div class="fin-kpi-card blue">
+      <div class="fin-kpi-card blue design-clickable-card" data-route="/design/tickets?status=active" style="cursor: pointer;" title="Click to filter Active Design Tickets">
         <div class="kpi-label">Active Tickets</div>
         <div class="kpi-value">${s.openTickets}</div>
         <div class="kpi-sub">${s.totalTickets} total lifetime jobs</div>
       </div>
-      <div class="fin-kpi-card dark-green">
+      <div class="fin-kpi-card dark-green design-clickable-card" data-route="/design/assets" style="cursor: pointer;" title="Click to browse Archived Assets">
         <div class="kpi-label">Archived Assets</div>
         <div class="kpi-value">${s.assetCount}</div>
         <div class="kpi-sub">Reusable deliverables in library</div>
       </div>
-      <div class="fin-kpi-card warning">
+      <div class="fin-kpi-card warning design-clickable-card" data-route="/design/tickets?assigned=unassigned" style="cursor: pointer;" title="Click to filter Unassigned Tickets Queue">
         <div class="kpi-label">Unassigned Queue</div>
         <div class="kpi-value">${s.unassignedQueue}</div>
         <div class="kpi-sub">Awaiting Lead allocation</div>
       </div>
-      <div class="fin-kpi-card ${s.overdueCount > 0 ? 'danger' : 'purple'}">
+      <div class="fin-kpi-card ${s.overdueCount > 0 ? 'danger' : 'purple'} design-clickable-card" data-route="${s.overdueCount > 0 ? '/design/tickets?status=overdue' : '/design/tickets?status=In%20Review'}" style="cursor: pointer;" title="Click to filter ${s.overdueCount > 0 ? 'Overdue Requests' : 'Tickets Pending Review'}">
         <div class="kpi-label">${s.overdueCount > 0 ? 'Overdue Requests' : 'Pending Review'}</div>
         <div class="kpi-value">${s.overdueCount > 0 ? s.overdueCount : s.approvalsPending}</div>
         <div class="kpi-sub">${s.overdueCount > 0 ? 'Past required delivery date' : `${s.revisionsActive} active revision rounds`}</div>
@@ -146,7 +146,7 @@ export async function DesignDashboard(route, router) {
                 <td>
                   <div style="font-weight: 700; color: #0f172a;">${t.title}</div>
                   <div style="font-size: 0.72rem; color: #64748b; display: flex; align-items: center; gap: 4px; margin-top: 2px;">
-                    ${t.project_title ? `<span class="asset-project-badge">📁 ${t.project_title}</span>` : ''}
+                    ${renderProjectBadge(t, { compact: true })}
                     ${t.brand_kit_name ? `<span class="asset-brand-badge">🎨 ${t.brand_kit_name}</span>` : ''}
                   </div>
                 </td>
@@ -175,7 +175,7 @@ export async function DesignDashboard(route, router) {
         <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 1.25rem; box-shadow: 0 1px 3px rgba(0,0,0,0.03);">
           <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 1rem;">
             <h4 style="margin: 0; font-size: 0.95rem; font-weight: 700; color: #0f172a;">SLA &amp; Deadline Radar</h4>
-            <span class="fin-badge ${urgentDeadlines.length > 0 ? 'danger' : 'success'}">${urgentDeadlines.length} Active</span>
+            <span class="fin-badge ${urgentDeadlines.length > 0 ? 'danger' : 'success'} design-clickable-card" data-route="/design/tickets?status=overdue" style="cursor: pointer;" title="View Overdue Tickets">${urgentDeadlines.length} Active</span>
           </div>
 
           ${urgentDeadlines.length === 0 ? `
@@ -185,7 +185,7 @@ export async function DesignDashboard(route, router) {
           ` : `
             <div style="display: flex; flex-direction: column; gap: 8px;">
               ${urgentDeadlines.slice(0, 4).map(u => `
-                <div style="background: #fef2f2; border: 1px solid #fee2e2; border-radius: 8px; padding: 8px 12px; font-size: 0.78rem;">
+                <div class="btn-view-ticket" data-id="${u.id}" style="background: #fef2f2; border: 1px solid #fee2e2; border-radius: 8px; padding: 8px 12px; font-size: 0.78rem; cursor: pointer;" title="Open ${u.ticket_number} in Studio">
                   <div style="display: flex; justify-content: space-between; font-weight: 700; color: #991b1b;">
                     <span>${u.ticket_number}</span>
                     <span>Req: ${new Date(u.required_by).toLocaleDateString()}</span>
@@ -210,7 +210,7 @@ export async function DesignDashboard(route, router) {
 
           <div style="display: flex; flex-direction: column; gap: 10px;">
             ${teamCapacity.slice(0, 4).map(m => `
-              <div>
+              <div class="design-clickable-card" data-route="/design/tickets?search=${encodeURIComponent(m.name)}" style="cursor: pointer; padding: 4px 6px; border-radius: 8px; transition: background 0.15s;" title="View tickets assigned to ${m.name}">
                 <div style="display: flex; justify-content: space-between; font-size: 0.8rem; margin-bottom: 3px;">
                   <span style="font-weight: 600; color: #1e293b;">${m.name}</span>
                   <span style="color: #64748b;">${m.hours_committed_this_week}h committed</span>
@@ -254,6 +254,14 @@ export async function DesignDashboard(route, router) {
       </div>
     </div>
   `;
+
+  // Attach Card Click Navigation
+  container.querySelectorAll('.design-clickable-card').forEach(el => {
+    el.addEventListener('click', () => {
+      const target = el.dataset.route;
+      if (target) router.push(target);
+    });
+  });
 
   // Attach Studio Modal events
   container.querySelectorAll('.btn-open-studio, .btn-view-ticket').forEach(btn => {

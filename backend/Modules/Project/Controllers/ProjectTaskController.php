@@ -14,26 +14,44 @@ class ProjectTaskController extends Controller
     private function checkPermission(Request $request, $permission)
     {
         $user = $request->input('auth_user');
-        $role = $user['role'] ?? '';
+        if (!is_array($user)) {
+            abort(401, 'Unauthorized');
+        }
+
+        $role = strtolower((string) ($user['role'] ?? ''));
 
         // Admin and Director are explicitly prohibited from creating modules and tasks
-        if (in_array($permission, ['project.module.create', 'project.task.create']) && in_array($role, ['admin', 'director'])) {
+        if (in_array($permission, ['project.module.create', 'project.task.create'], true) && in_array($role, ['admin', 'director'], true)) {
             abort(403, 'Forbidden: ' . ucfirst($role) . ' is not permitted to create modules or tasks');
         }
-        
-        // Allow role-based bypass for specific permissions. Module/task creation and
-        // status updates are a Faculty responsibility — Coordinator is intentionally
-        // excluded here (see Modules\Coordinator\Http\Controllers\CoordinatorController,
-        // which no longer has any module/task write endpoints either).
-        if (in_array($permission, ['project.module.create', 'project.task.create']) && in_array($role, ['faculty'])) {
-            return;
-        }
-        if ($permission === 'project.task.update' && in_array($role, ['faculty', 'student'])) {
-            return;
+
+        $permissionsConfigured = array_key_exists('permissions_configured', $user)
+            ? (bool) $user['permissions_configured']
+            : (array_key_exists('permissions', $user) && $user['permissions'] !== null);
+
+        if (!$permissionsConfigured) {
+            if (in_array($permission, ['project.module.create', 'project.task.create'], true) && $role === 'faculty') {
+                return;
+            }
+            if ($permission === 'project.task.update' && in_array($role, ['faculty', 'student'], true)) {
+                return;
+            }
+            if ($role === 'admin') {
+                return;
+            }
+            abort(403, 'Forbidden: Missing permission ' . $permission);
         }
 
         $permissions = $user['permissions'] ?? [];
-        if (!in_array($permission, $permissions)) {
+        if (!is_array($permissions)) {
+            abort(403, 'Forbidden: Missing permission ' . $permission);
+        }
+
+        if (in_array('system.admin', $permissions, true)) {
+            return;
+        }
+
+        if (!in_array($permission, $permissions, true)) {
             abort(403, 'Forbidden: Missing permission ' . $permission);
         }
     }
@@ -41,7 +59,8 @@ class ProjectTaskController extends Controller
     private function getUserId(Request $request)
     {
         $user = $request->input('auth_user');
-        return $user['sub'] ?? ($user['id'] ?? null);
+        $sub = is_array($user) ? ($user['sub'] ?? null) : null;
+        return ($sub !== null && (int) $sub > 0) ? (int) $sub : null;
     }
 
     public function storeModule(Request $request, $projectId)
@@ -98,31 +117,25 @@ class ProjectTaskController extends Controller
             return response()->json(['error' => 'Module not found'], 404);
         }
 
-        $project = DB::table('projects')->where('id', $module->project_id)->first();
-        if ($project && strtolower($project->status ?? '') === 'closed') {
-            return response()->json(['error' => 'Cannot create task. This project is closed.'], 422);
-        }
-
         $userId = $this->getUserId($request);
-
         if (!$userId) {
-            $userId = auth()->id();
+            return response()->json(['error' => 'Unauthorized'], 401);
         }
 
-        if (!$userId && isset($request->input('auth_user')['email'])) {
-            $foundUser = DB::table('users')
-                ->where('email', $request->input('auth_user')['email'])
-                ->first();
-
-            if ($foundUser) {
-                $userId = $foundUser->id;
+        $role = strtolower((string) ($request->input('auth_user')['role'] ?? ''));
+        if ($role === 'faculty') {
+            $isAssigned = DB::table('project_faculty')
+                ->where('project_id', $module->project_id)
+                ->where('faculty_id', $userId)
+                ->exists();
+            if (!$isAssigned) {
+                return response()->json(['error' => 'Forbidden: You are not assigned to this project'], 403);
             }
         }
 
-        if (!$userId) {
-            $userId = DB::table('users')
-                ->where('role', 'faculty')
-                ->value('id') ?? 1;
+        $project = DB::table('projects')->where('id', $module->project_id)->first();
+        if ($project && strtolower($project->status ?? '') === 'closed') {
+            return response()->json(['error' => 'Cannot create task. This project is closed.'], 422);
         }
 
         try {
@@ -156,8 +169,18 @@ class ProjectTaskController extends Controller
 
         // Check if student is assigned to this task's project/module
         $authUser = $request->input('auth_user') ?? [];
-        $role = $authUser['role'] ?? '';
-        $userId = $authUser['sub'] ?? ($authUser['id'] ?? null);
+        $role = strtolower((string) ($authUser['role'] ?? ''));
+        $userId = $this->getUserId($request);
+        if ($role === 'faculty') {
+            $task->load('module');
+            $projectId = $task->module?->project_id;
+            $isAssigned = $projectId
+                ? DB::table('project_faculty')->where('project_id', $projectId)->where('faculty_id', $userId)->exists()
+                : false;
+            if (!$isAssigned) {
+                return response()->json(['error' => 'Forbidden: You are not assigned to this project.'], 403);
+            }
+        }
         if ($role === 'student') {
             $task->load('module');
             $projectId = $task->module?->project_id;
@@ -204,13 +227,28 @@ class ProjectTaskController extends Controller
     public function updateModuleStatus(Request $request, $moduleId)
     {
         $user = $request->input('auth_user');
-        $role = $user['role'] ?? '';
+        if (!is_array($user)) {
+            return response()->json(['error' => 'Unauthorized'], 401);
+        }
+
+        $role = strtolower((string) ($user['role'] ?? ''));
 
         // Only allow faculty, director, and developer — module status changes are a
         // Faculty responsibility; Coordinator intentionally excluded (see comment in
         // checkPermission() above).
-        if (!in_array($role, ['faculty', 'director', 'developer'])) {
+        if (!in_array($role, ['faculty', 'director', 'developer'], true)) {
             return response()->json(['error' => 'Forbidden: Only faculty, director, or developer can update module status.'], 403);
+        }
+
+        $permissionsConfigured = array_key_exists('permissions_configured', $user)
+            ? (bool) $user['permissions_configured']
+            : (array_key_exists('permissions', $user) && $user['permissions'] !== null);
+
+        if ($permissionsConfigured) {
+            $permissions = is_array($user['permissions'] ?? null) ? $user['permissions'] : [];
+            if (!in_array('system.admin', $permissions, true) && !in_array('project.task.update', $permissions, true) && !in_array('project.module.create', $permissions, true) && !in_array('view-dashboard', $permissions, true)) {
+                return response()->json(['error' => 'Forbidden: Missing permission to update module status.'], 403);
+            }
         }
 
         $request->validate([
@@ -220,6 +258,17 @@ class ProjectTaskController extends Controller
         $module = Module::find($moduleId);
         if (!$module) {
             return response()->json(['error' => 'Module not found'], 404);
+        }
+
+        if ($role === 'faculty') {
+            $userId = $this->getUserId($request);
+            $isAssigned = DB::table('project_faculty')
+                ->where('project_id', $module->project_id)
+                ->where('faculty_id', $userId)
+                ->exists();
+            if (!$isAssigned) {
+                return response()->json(['error' => 'Forbidden: You are not assigned to this project.'], 403);
+            }
         }
 
         $module->status = $request->status;

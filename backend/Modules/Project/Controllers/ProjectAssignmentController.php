@@ -17,22 +17,43 @@ class ProjectAssignmentController extends Controller
     private function checkPermission(Request $request, $permission)
     {
         $user = $request->input('auth_user');
-        $role = $user['role'] ?? '';
+        if (!is_array($user)) {
+            abort(401, 'Unauthorized');
+        }
 
-        if ($role === 'director' && in_array($permission, ['project.assign_faculty', 'project.assign_students'])) {
+        $role = strtolower((string) ($user['role'] ?? ''));
+
+        if ($role === 'director' && in_array($permission, ['project.assign_faculty', 'project.assign_students'], true)) {
             abort(403, 'Forbidden: Director has read-only access to assignments');
         }
 
-        if ($permission === 'project.assign_faculty' && $role === 'developer') {
-            return;
-        }
+        $permissionsConfigured = array_key_exists('permissions_configured', $user)
+            ? (bool) $user['permissions_configured']
+            : (array_key_exists('permissions', $user) && $user['permissions'] !== null);
 
-        if ($permission === 'project.assign_students' && in_array($role, ['developer', 'coordinator'], true)) {
-            return;
+        if (!$permissionsConfigured) {
+            if ($permission === 'project.assign_faculty' && in_array($role, ['developer', 'admin'], true)) {
+                return;
+            }
+            if ($permission === 'project.assign_students' && in_array($role, ['developer', 'coordinator', 'admin'], true)) {
+                return;
+            }
+            if ($role === 'admin') {
+                return;
+            }
+            abort(403, 'Forbidden: Missing permission ' . $permission);
         }
 
         $permissions = $user['permissions'] ?? [];
-        if (!in_array($permission, $permissions)) {
+        if (!is_array($permissions)) {
+            abort(403, 'Forbidden: Missing permission ' . $permission);
+        }
+
+        if (in_array('system.admin', $permissions, true)) {
+            return;
+        }
+
+        if (!in_array($permission, $permissions, true)) {
             abort(403, 'Forbidden: Missing permission ' . $permission);
         }
     }
@@ -40,7 +61,8 @@ class ProjectAssignmentController extends Controller
     private function getUserId(Request $request)
     {
         $user = $request->input('auth_user');
-        return $user['sub'] ?? ($user['id'] ?? null);
+        $sub = is_array($user) ? ($user['sub'] ?? null) : null;
+        return ($sub !== null && (int) $sub > 0) ? (int) $sub : null;
     }
 
     public function eligibleStudents(Request $request)
@@ -94,7 +116,7 @@ class ProjectAssignmentController extends Controller
         $this->checkPermission($request, 'project.assign_faculty');
 
         $request->validate([
-            'faculty_id' => 'required'
+            'faculty_id' => 'required|integer|exists:users,id'
         ]);
 
         $project = Project::find($projectId);
@@ -103,30 +125,38 @@ class ProjectAssignmentController extends Controller
         }
 
         $faculty = DB::table('users')->where('id', $request->faculty_id)->first();
-        $facultyName = $faculty ? $faculty->name : 'Faculty Member';
+        if (!$faculty || !in_array(strtolower((string) ($faculty->role ?? '')), ['faculty', 'director', 'coordinator'], true)) {
+            return response()->json(['error' => 'Selected user is not eligible for faculty assignment'], 422);
+        }
+        $facultyName = $faculty->name;
+        $actorId = $this->getUserId($request);
 
-        if (Schema::hasColumn('projects', 'faculty_id')) {
-            DB::table('projects')->where('id', $projectId)->update([
+        DB::transaction(function () use ($projectId, $request, $facultyName, $actorId) {
+            if (Schema::hasColumn('projects', 'faculty_id')) {
+                DB::table('projects')->where('id', $projectId)->update([
+                    'faculty_id' => $request->faculty_id,
+                    'updated_at' => now()
+                ]);
+            }
+
+            DB::table('project_faculty')->where('project_id', $projectId)->delete();
+            DB::table('project_faculty')->insert([
+                'project_id' => $projectId,
                 'faculty_id' => $request->faculty_id,
+                'assigned_date' => now()->toDateString(),
+                'created_at' => now(),
                 'updated_at' => now()
             ]);
-        }
 
-        DB::table('project_faculty')->where('project_id', $projectId)->delete();
-        DB::table('project_faculty')->insert([
-            'project_id' => $projectId,
-            'faculty_id' => $request->faculty_id,
-            'assigned_date' => now()->toDateString(),
-            'created_at' => now(),
-            'updated_at' => now()
-        ]);
-
-        DB::table('audit_logs')->insert([
-            'action' => 'Faculty Assigned',
-            'description' => "Assigned {$facultyName} (ID: {$request->faculty_id}) to project {$projectId}.",
-            'user_id' => $this->getUserId($request) ?? 1,
-            'created_at' => now(),
-        ]);
+            if ($actorId) {
+                DB::table('audit_logs')->insert([
+                    'action' => 'Faculty Assigned',
+                    'description' => "Assigned {$facultyName} (ID: {$request->faculty_id}) to project {$projectId}.",
+                    'user_id' => $actorId,
+                    'created_at' => now(),
+                ]);
+            }
+        });
 
         return response()->json([
             'status' => 'success',
@@ -179,32 +209,34 @@ class ProjectAssignmentController extends Controller
         }
 
         $role = $existingRole?->role ?? $submittedRole ?? 'orbit';
+        $roleLabel = ucfirst(str_replace('_', ' ', $role));
 
-        if (!$existingRole) {
-            StudentRole::create([
+        DB::transaction(function () use ($existingRole, $request, $role, $projectId, $project, $roleLabel) {
+            if (!$existingRole) {
+                StudentRole::create([
+                    'student_id' => $request->student_id,
+                    'role' => $role,
+                ]);
+            }
+
+            DB::table('project_student')->insert([
+                'project_id' => $projectId,
                 'student_id' => $request->student_id,
                 'role' => $role,
+                'assigned_date' => $request->assigned_date ?: now()->toDateString(),
+                'created_at' => now(),
+                'updated_at' => now()
             ]);
-        }
 
-        DB::table('project_student')->insert([
-            'project_id' => $projectId,
-            'student_id' => $request->student_id,
-            'role' => $role,
-            'assigned_date' => $request->assigned_date ?: now()->toDateString(),
-            'created_at' => now(),
-            'updated_at' => now()
-        ]);
-
-        $roleLabel = ucfirst(str_replace('_', ' ', $role));
-        DB::table('notifications')->insert([
-            'user_id' => $request->student_id,
-            'type' => 'project_assigned',
-            'message' => "Assigned you to project '{$project->title}' as {$roleLabel}.",
-            'is_read' => 0,
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
+            DB::table('notifications')->insert([
+                'user_id' => $request->student_id,
+                'type' => 'project_assigned',
+                'message' => "Assigned you to project '{$project->title}' as {$roleLabel}.",
+                'is_read' => 0,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        });
 
         return response()->json([
             'status' => 'success',

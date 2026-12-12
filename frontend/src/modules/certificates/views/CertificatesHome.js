@@ -73,25 +73,25 @@ export function CertificatesHome(route, router) {
         </div>
 
         <!-- STATISTICS -->
-        <div class="cert-stats">
+        <div class="fin-kpi-strip" style="grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));">
 
-          <div class="cert-stat-card">
-            <span>Total Certificates</span>
-            <strong id="cert-stat-total">${certificates.length}</strong>
+          <div class="fin-kpi-card blue">
+            <div class="kpi-label">Total Certificates</div>
+            <div class="kpi-value" id="cert-stat-total">${certificates.length}</div>
           </div>
 
-          <div class="cert-stat-card">
-            <span>Issued</span>
-            <strong id="cert-stat-issued">
+          <div class="fin-kpi-card dark-green">
+            <div class="kpi-label">Issued</div>
+            <div class="kpi-value" id="cert-stat-issued">
               ${certificates.filter(c => c.status === 'Issued').length}
-            </strong>
+            </div>
           </div>
 
-          <div class="cert-stat-card">
-            <span>Pending</span>
-            <strong id="cert-stat-pending">
+          <div class="fin-kpi-card warning">
+            <div class="kpi-label">Pending</div>
+            <div class="kpi-value" id="cert-stat-pending">
               ${certificates.filter(c => c.status === 'Pending').length}
-            </strong>
+            </div>
           </div>
 
         </div>

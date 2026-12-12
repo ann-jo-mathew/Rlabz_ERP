@@ -18,24 +18,12 @@ class StudentController extends Controller
     {
         $authUser = $request->get('auth_user') ?: $request->auth_user;
         if (is_array($authUser)) {
-            return $authUser['sub'] ?? $authUser['id'] ?? null;
+            $sub = $authUser['sub'] ?? null;
+            return ($sub !== null && (int) $sub > 0) ? (int) $sub : null;
         }
         if (is_object($authUser)) {
-            return $authUser->sub ?? $authUser->id ?? null;
-        }
-        $user = $request->user();
-        if ($user) {
-            return $user->id ?? null;
-        }
-        $token = $request->bearerToken() ?: $request->query('token');
-        if ($token) {
-            $parts = explode('.', $token);
-            if (count($parts) === 3) {
-                $payload = json_decode(base64_decode(str_replace(['-', '_'], ['+', '/'], $parts[1])), true);
-                if (isset($payload['sub'])) {
-                    return $payload['sub'];
-                }
-            }
+            $sub = $authUser->sub ?? null;
+            return ($sub !== null && (int) $sub > 0) ? (int) $sub : null;
         }
         return null;
     }
@@ -282,6 +270,10 @@ class StudentController extends Controller
             ->pluck('project_id')
             ->toArray();
 
+        if (empty($assignedModuleIds) && empty($projectIds)) {
+            return response()->json([]);
+        }
+
         $modules = DB::table('modules')
             ->where(function ($q) use ($assignedModuleIds, $projectIds) {
                 if (!empty($assignedModuleIds)) {
@@ -361,6 +353,10 @@ class StudentController extends Controller
         $name = $request->input('name');
         $status = $request->input('status', 'DRAFT');
 
+        if (!$projectId || !DB::table('project_student')->where('project_id', $projectId)->where('student_id', $studentId)->exists()) {
+            return response()->json(['error' => 'Forbidden: You are not assigned to this project.'], 403);
+        }
+
         // Map status
         $dbStatus = 'not_started';
         if ($status === 'COMPLETED') {
@@ -387,48 +383,55 @@ class StudentController extends Controller
             'updated_at' => now(),
         ];
 
-        // Check if sprintId is a valid database record or custom timestamp
-        $exists = false;
+        // Check if sprintId is a valid database record owned by this student in this project
+        $existingModule = null;
         if ($sprintId && $sprintId < 1000000000) {
-            $exists = DB::table('modules')->where('id', $sprintId)->exists();
+            $existingModule = DB::table('modules')->where('id', $sprintId)->first();
+            if ($existingModule) {
+                if ((int) $existingModule->project_id !== (int) $projectId || (int) $existingModule->created_by !== (int) $studentId) {
+                    return response()->json(['error' => 'Forbidden: You cannot modify another user\'s or project\'s sprint.'], 403);
+                }
+            }
         }
-
-        if ($exists) {
-            DB::table('modules')->where('id', $sprintId)->update($moduleData);
-            $insertedModuleId = $sprintId;
-        } else {
-            $moduleData['created_at'] = now();
-            $insertedModuleId = DB::table('modules')->insertGetId($moduleData);
-        }
-
-        // Sync Tasks
-        DB::table('tasks')->where('module_id', $insertedModuleId)->delete();
 
         $tasks = $request->input('tasks', []);
-        foreach ($tasks as $task) {
-            $assigneeId = DB::table('users')->where('name', $task['assignee'])->value('id') ?: $studentId;
-            
-            $taskStatus = 'todo';
-            $fStatus = strtolower($task['status']);
-            if ($fStatus === 'completed') {
-                $taskStatus = 'completed';
-            } elseif ($fStatus === 'in progress') {
-                $taskStatus = 'in_progress';
-            } elseif ($fStatus === 'blocked') {
-                $taskStatus = 'blocked';
+        DB::transaction(function () use ($existingModule, $sprintId, $moduleData, $tasks, $studentId) {
+            if ($existingModule) {
+                DB::table('modules')->where('id', $sprintId)->update($moduleData);
+                $insertedModuleId = $sprintId;
+            } else {
+                $moduleData['created_at'] = now();
+                $insertedModuleId = DB::table('modules')->insertGetId($moduleData);
             }
 
-            DB::table('tasks')->insert([
-                'module_id' => $insertedModuleId,
-                'title' => $task['name'],
-                'description' => '',
-                'assigned_to' => $assigneeId,
-                'status' => $taskStatus,
-                'created_by' => $studentId,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
-        }
+            // Sync Tasks atomically inside transaction
+            DB::table('tasks')->where('module_id', $insertedModuleId)->delete();
+
+            foreach ($tasks as $task) {
+                $assigneeId = DB::table('users')->where('name', $task['assignee'] ?? '')->value('id') ?: $studentId;
+
+                $taskStatus = 'todo';
+                $fStatus = strtolower($task['status'] ?? '');
+                if ($fStatus === 'completed') {
+                    $taskStatus = 'completed';
+                } elseif ($fStatus === 'in progress') {
+                    $taskStatus = 'in_progress';
+                } elseif ($fStatus === 'blocked') {
+                    $taskStatus = 'blocked';
+                }
+
+                DB::table('tasks')->insert([
+                    'module_id' => $insertedModuleId,
+                    'title' => $task['name'] ?? 'Untitled Task',
+                    'description' => '',
+                    'assigned_to' => $assigneeId,
+                    'status' => $taskStatus,
+                    'created_by' => $studentId,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
+        });
 
         return response()->json(['success' => true]);
     }
@@ -831,6 +834,8 @@ class StudentController extends Controller
         }
 
         $taskId = intval($request->input('taskId'));
+        $projectId = $request->input('projectId');
+        $projectTitle = $request->input('projectTitle');
         $task = null;
 
         if ($taskId) {
@@ -868,15 +873,7 @@ class StudentController extends Controller
             ->first();
 
         if (!$ps) {
-            $psId = DB::table('project_student')->insertGetId([
-                'project_id' => $project->id,
-                'student_id' => $studentId,
-                'role' => 'developer',
-                'assigned_date' => now()->toDateString(),
-                'created_at' => now(),
-                'updated_at' => now()
-            ]);
-            $ps = (object)['id' => $psId];
+            return response()->json(['error' => 'Forbidden: You are not assigned to this project.'], 403);
         }
 
         if (!$taskId) {
@@ -1377,6 +1374,10 @@ class StudentController extends Controller
             return response()->json(['error' => 'Task not found.'], 404);
         }
 
+        if ((int) $task->assigned_to !== (int) $studentId) {
+            return response()->json(['error' => 'Forbidden: You can only update GitHub links for tasks assigned to you.'], 403);
+        }
+
         $githubRepoId = $request->input('github_repository_id');
         $githubPrUrl = $request->input('github_pr_url');
 
@@ -1438,6 +1439,10 @@ class StudentController extends Controller
             ->where('user_id', $studentId)
             ->pluck('meeting_id')
             ->toArray();
+
+        if (empty($projectIds) && empty($participantMeetingIds)) {
+            return response()->json([]);
+        }
 
         $meetings = DB::table('meetings')
             ->join('projects', 'projects.id', '=', 'meetings.project_id')
@@ -1644,6 +1649,10 @@ class StudentController extends Controller
             return response()->json(['error' => 'Unauthorized'], 401);
         }
 
+        if (!DB::table('project_student')->where('project_id', $projectId)->where('student_id', $studentId)->exists()) {
+            return response()->json(['error' => 'Forbidden: You are not assigned to this project.'], 403);
+        }
+
         $type = $request->query('type', null);
 
         // Find assigned faculty for this project
@@ -1717,6 +1726,10 @@ class StudentController extends Controller
         $studentId = $this->getStudentId($request);
         if (!$studentId) {
             return response()->json(['error' => 'Unauthorized'], 401);
+        }
+
+        if (!DB::table('project_student')->where('project_id', $projectId)->where('student_id', $studentId)->exists()) {
+            return response()->json(['error' => 'Forbidden: You are not assigned to this project.'], 403);
         }
 
         $type = $request->input('type', null);
@@ -1833,85 +1846,6 @@ class StudentController extends Controller
             ->orderBy('created_at', 'desc')
             ->limit(20)
             ->get();
-
-        // If no notifications exist yet in DB for this student, synthesize and store initial real activity notifications
-        if ($notifs->isEmpty()) {
-            $initialNotifs = [];
-
-            // 1. Scheduled meetings for this student
-            $meetings = DB::table('meetings')
-                ->join('meeting_participants', 'meetings.id', '=', 'meeting_participants.meeting_id')
-                ->where('meeting_participants.user_id', $studentId)
-                ->orderBy('meetings.scheduled_at', 'desc')
-                ->limit(3)
-                ->select('meetings.title', 'meetings.scheduled_at')
-                ->get();
-
-            foreach ($meetings as $m) {
-                $schedDate = date('M d', strtotime($m->scheduled_at));
-                $initialNotifs[] = [
-                    'user_id' => $studentId,
-                    'type' => 'meeting',
-                    'message' => "{$m->title} meeting scheduled for {$schedDate}",
-                    'is_read' => false,
-                    'created_at' => Carbon::now()->subHours(2),
-                    'updated_at' => Carbon::now()->subHours(2),
-                ];
-            }
-
-            // 2. Student work logs
-            $workLogs = DB::table('student_work_logs')
-                ->join('project_student', 'project_student.id', '=', 'student_work_logs.project_student_id')
-                ->where('project_student.student_id', $studentId)
-                ->orderBy('student_work_logs.created_at', 'desc')
-                ->limit(2)
-                ->select('student_work_logs.work_date')
-                ->get();
-
-            foreach ($workLogs as $wl) {
-                $logDate = date('M d', strtotime($wl->work_date));
-                $initialNotifs[] = [
-                    'user_id' => $studentId,
-                    'type' => 'work_log',
-                    'message' => "Daily Work Log for {$logDate} successfully submitted",
-                    'is_read' => false,
-                    'created_at' => Carbon::now()->subDays(1),
-                    'updated_at' => Carbon::now()->subDays(1),
-                ];
-            }
-
-            // 3. GitHub repository links for assigned projects
-            $projectIds = DB::table('project_student')
-                ->where('student_id', $studentId)
-                ->pluck('project_id');
-
-            $repos = DB::table('github_repositories')
-                ->join('projects', 'projects.id', '=', 'github_repositories.project_id')
-                ->whereIn('github_repositories.project_id', $projectIds)
-                ->select('projects.title')
-                ->limit(2)
-                ->get();
-
-            foreach ($repos as $r) {
-                $initialNotifs[] = [
-                    'user_id' => $studentId,
-                    'type' => 'github',
-                    'message' => "GitHub repository URL updated for {$r->title}",
-                    'is_read' => false,
-                    'created_at' => Carbon::now()->subDays(2),
-                    'updated_at' => Carbon::now()->subDays(2),
-                ];
-            }
-
-            if (!empty($initialNotifs)) {
-                DB::table('notifications')->insert($initialNotifs);
-                $notifs = DB::table('notifications')
-                    ->where('user_id', $studentId)
-                    ->orderBy('created_at', 'desc')
-                    ->limit(20)
-                    ->get();
-            }
-        }
 
         $formatted = $notifs->map(function ($n) {
             $created = Carbon::parse($n->created_at);
@@ -2467,6 +2401,10 @@ class StudentController extends Controller
             return response()->json(['error' => 'Task not found.'], 404);
         }
 
+        if ((int) $task->assigned_to !== (int) $studentId) {
+            return response()->json(['error' => 'Forbidden: You can only update GitHub links for tasks assigned to you.'], 403);
+        }
+
         $isStudentOnProject = DB::table('project_student')
             ->where('project_id', $task->project_id)
             ->where('student_id', $studentId)
@@ -2559,6 +2497,15 @@ class StudentController extends Controller
             return response()->json(['error' => 'Unauthorized'], 401);
         }
 
+        $notification = DB::table('notifications')->where('id', $id)->first();
+        if (!$notification) {
+            return response()->json(['error' => 'Notification not found'], 404);
+        }
+
+        if ((int) $notification->user_id !== (int) $studentId) {
+            return response()->json(['error' => 'Forbidden: Cannot mark another user\'s notification as read'], 403);
+        }
+
         DB::table('notifications')
             ->where('id', $id)
             ->where('user_id', $studentId)
@@ -2579,6 +2526,14 @@ class StudentController extends Controller
         if (!$studentId) {
             return response()->json(['error' => 'Unauthorized'], 401);
         }
+
+        DB::table('notifications')
+            ->where('user_id', $studentId)
+            ->where('is_read', 0)
+            ->update([
+                'is_read' => 1,
+                'updated_at' => now(),
+            ]);
 
         return response()->json(['success' => true, 'message' => 'All notifications marked as read']);
     }
@@ -3447,6 +3402,24 @@ class StudentController extends Controller
             return response()->json(['error' => 'Unauthorized'], 401);
         }
 
+        if (!$this->hasActiveDesignMembership((int) $studentId)) {
+            return response()->json(['error' => 'Forbidden: Active Design membership required'], 403);
+        }
+
+        $comment = DB::table('design_comments')
+            ->join('design_tickets', 'design_tickets.id', '=', 'design_comments.ticket_id')
+            ->where('design_comments.id', $commentId)
+            ->select('design_comments.id', 'design_tickets.assigned_to')
+            ->first();
+
+        if (!$comment) {
+            return response()->json(['error' => 'Comment not found'], 404);
+        }
+
+        if ((int) $comment->assigned_to !== (int) $studentId) {
+            return response()->json(['error' => 'Forbidden: You can only resolve comments on tickets assigned to you.'], 403);
+        }
+
         DB::table('design_comments')
             ->where('id', $commentId)
             ->update([
@@ -3488,22 +3461,40 @@ class StudentController extends Controller
         }
 
         $hours = (float)$rawHours;
+        $reason = is_string($rawNotes) && trim($rawNotes) !== ''
+            ? trim($rawNotes)
+            : "Logged {$hours}h of creative design work";
 
-        DB::table('design_tickets')->where('id', $id)->update([
-            'actual_hours_logged' => DB::raw("actual_hours_logged + {$hours}"),
-            'updated_at' => now()
-        ]);
+        DB::transaction(function () use ($id, $hours, $studentId, $ticket, $reason) {
+            DB::table('design_tickets')->where('id', $id)->update([
+                'actual_hours_logged' => DB::raw("actual_hours_logged + {$hours}"),
+                'updated_at' => now()
+            ]);
 
-        DB::table('design_audit_logs')->insert([
-            'ticket_id' => $id,
-            'user_id' => $studentId,
-            'action' => 'time_logged',
-            'previous_value' => (string)$ticket->actual_hours_logged,
-            'new_value' => (string)($ticket->actual_hours_logged + $hours),
-            'reason' => $validated['notes'] ?? "Logged {$hours}h of creative design work",
-            'created_at' => now(),
-            'updated_at' => now()
-        ]);
+            DB::table('design_work_logs')->insert([
+                'ticket_id' => $id,
+                'user_id' => $studentId,
+                'work_date' => now()->toDateString(),
+                'hours_worked' => $hours,
+                'notes' => $reason,
+                'approval_status' => 'approved',
+                'approved_by' => $studentId,
+                'approved_at' => now(),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            DB::table('design_audit_logs')->insert([
+                'ticket_id' => $id,
+                'user_id' => $studentId,
+                'action' => 'time_logged',
+                'previous_value' => (string)$ticket->actual_hours_logged,
+                'new_value' => (string)($ticket->actual_hours_logged + $hours),
+                'reason' => $reason,
+                'created_at' => now(),
+                'updated_at' => now()
+            ]);
+        });
 
         return response()->json([
             'status' => 'success',

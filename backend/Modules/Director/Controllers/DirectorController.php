@@ -604,7 +604,9 @@ class DirectorController extends Controller
                 'projects.project_type',
                 'projects.status',
                 'projects.budget',
-                'projects.faculty_id',
+                Schema::hasColumn('projects', 'faculty_id')
+                    ? 'projects.faculty_id'
+                    : DB::raw('(SELECT faculty_id FROM project_faculty WHERE project_faculty.project_id = projects.id ORDER BY id ASC LIMIT 1) as faculty_id'),
                 'project_student.role',
                 'project_student.assigned_date'
             )

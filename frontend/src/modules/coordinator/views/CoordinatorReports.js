@@ -253,22 +253,22 @@ export function CoordinatorReports(route, router) {
           </div>
         </div>
 
-        <div class="cert-stats">
-          <div class="cert-stat-card">
-            <span>Total Projects</span>
-            <strong id="stat-total">0</strong>
+        <div class="fin-kpi-strip">
+          <div class="fin-kpi-card blue">
+            <div class="kpi-label">Total Projects</div>
+            <div class="kpi-value" id="stat-total">0</div>
           </div>
-          <div class="cert-stat-card">
-            <span>Closed</span>
-            <strong id="stat-closed">0</strong>
+          <div class="fin-kpi-card dark-green">
+            <div class="kpi-label">Closed</div>
+            <div class="kpi-value" id="stat-closed">0</div>
           </div>
-          <div class="cert-stat-card">
-            <span>In Progress</span>
-            <strong id="stat-in-progress">0</strong>
+          <div class="fin-kpi-card teal">
+            <div class="kpi-label">In Progress</div>
+            <div class="kpi-value" id="stat-in-progress">0</div>
           </div>
-          <div class="cert-stat-card">
-            <span>Proposed</span>
-            <strong id="stat-proposed">0</strong>
+          <div class="fin-kpi-card warning">
+            <div class="kpi-label">Proposed</div>
+            <div class="kpi-value" id="stat-proposed">0</div>
           </div>
         </div>
 

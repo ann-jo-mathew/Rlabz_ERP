@@ -145,42 +145,42 @@ export function DirectorStudentDetail(route, router) {
       </div>
 
       <!-- Executive KPI Strip -->
-      <div class="director-kpi-grid student-metrics-grid" style="margin-bottom:1.5rem;">
-        <div class="director-panel student-metric-card">
-          <div class="metric-top">
-            <span class="metric-title">Assigned Projects</span>
-            <span class="metric-badge purple">${student.stats.totalProjects} Total</span>
+      <div class="fin-kpi-strip" style="margin-bottom:1.5rem;">
+        <div class="fin-kpi-card purple">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:0.4rem;">
+            <span class="kpi-label" style="margin-bottom:0;">Assigned Projects</span>
+            <span style="background:rgba(255,255,255,0.18); color:#fff; font-size:0.7rem; font-weight:700; padding:2px 8px; border-radius:999px;">${student.stats.totalProjects} Total</span>
           </div>
-          <div class="metric-big-num">${student.stats.totalProjects}</div>
-          <p class="metric-subtext">Active project assignments in ERP</p>
+          <div class="kpi-value">${student.stats.totalProjects}</div>
+          <div class="kpi-sub">Active project assignments in ERP</div>
         </div>
 
-        <div class="director-panel student-metric-card">
-          <div class="metric-top">
-            <span class="metric-title">Assigned Tasks</span>
-            <span class="metric-badge blue">${student.stats.totalTasks} Tasks</span>
+        <div class="fin-kpi-card blue">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:0.4rem;">
+            <span class="kpi-label" style="margin-bottom:0;">Assigned Tasks</span>
+            <span style="background:rgba(255,255,255,0.18); color:#fff; font-size:0.7rem; font-weight:700; padding:2px 8px; border-radius:999px;">${student.stats.totalTasks} Tasks</span>
           </div>
-          <div class="metric-big-num">${student.stats.totalTasks}</div>
-          <p class="metric-subtext">${student.stats.inProgressTasks} In Progress • ${student.stats.underReviewTasks} In Review</p>
+          <div class="kpi-value">${student.stats.totalTasks}</div>
+          <div class="kpi-sub">${student.stats.inProgressTasks} In Progress • ${student.stats.underReviewTasks} In Review</div>
         </div>
 
-        <div class="director-panel student-metric-card">
-          <div class="metric-top">
-            <span class="metric-title">Tasks Completed</span>
-            <span class="metric-badge emerald">${student.stats.completedTasks} Done</span>
+        <div class="fin-kpi-card dark-green">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:0.4rem;">
+            <span class="kpi-label" style="margin-bottom:0;">Tasks Completed</span>
+            <span style="background:rgba(255,255,255,0.18); color:#fff; font-size:0.7rem; font-weight:700; padding:2px 8px; border-radius:999px;">${student.stats.completedTasks} Done</span>
           </div>
-          <div class="metric-big-num" style="color:var(--primary)">${student.stats.completedTasks}</div>
-          <p class="metric-subtext">${Math.round((student.stats.completedTasks / (student.stats.totalTasks || 1)) * 100)}% Task completion rate</p>
+          <div class="kpi-value">${student.stats.completedTasks}</div>
+          <div class="kpi-sub">${Math.round((student.stats.completedTasks / (student.stats.totalTasks || 1)) * 100)}% Task completion rate</div>
         </div>
 
-        <div class="director-panel student-metric-card">
-          <div class="metric-top">
-            <span class="metric-title">Execution Velocity</span>
-            <span class="metric-badge emerald">${student.stats.overallProgress}%</span>
+        <div class="fin-kpi-card teal">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:0.4rem;">
+            <span class="kpi-label" style="margin-bottom:0;">Execution Velocity</span>
+            <span style="background:rgba(255,255,255,0.18); color:#fff; font-size:0.7rem; font-weight:700; padding:2px 8px; border-radius:999px;">${student.stats.overallProgress}%</span>
           </div>
-          <div class="metric-big-num" style="color:var(--primary)">${student.stats.overallProgress}%</div>
-          <div class="student-progress-bar-wrap" style="margin-top:0.35rem;">
-            <div class="student-progress-bar-fill" style="width: ${student.stats.overallProgress}%; background: linear-gradient(90deg, var(--primary-accent), var(--primary));"></div>
+          <div class="kpi-value">${student.stats.overallProgress}%</div>
+          <div class="student-progress-bar-wrap" style="margin-top:0.5rem; background:rgba(255,255,255,0.22);">
+            <div class="student-progress-bar-fill" style="width: ${student.stats.overallProgress}%; background: #ffffff;"></div>
           </div>
         </div>
       </div>

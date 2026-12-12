@@ -37,7 +37,7 @@ async function fetchNotifications() {
 function renderNotificationList(notifications) {
   if (!notifications.length) {
     return `<div style="text-align:center; padding: 2.5rem 1rem; color: var(--text-muted); font-size: 0.9rem;">
-      <div style="font-size: 2rem; margin-bottom: 0.5rem;">ðŸ””</div>
+      <div style="font-size: 2rem; margin-bottom: 0.5rem;">🔔</div>
       <div style="font-weight: 700; color: var(--text-primary); margin-bottom: 2px;">No notifications</div>
       <div style="font-size: 0.78rem;">All pending updates and system alerts will appear here.</div>
     </div>`;
@@ -145,13 +145,14 @@ function populateSidebarNav(sidebarNav, currentPath, authStore) {
       const studentItems = [
         { title: 'Dashboard', path: '/student', icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect></svg>`, perm: 'view-student' },
         { title: 'My Projects', path: '/student/projects', icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>`, anyPerms: ['view-projects', 'project.view_assigned', 'project.view_global'] },
-        ...(studentHasDesignAccess ? [{ title: 'Design', path: '/student/design', icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><path d="m4.93 4.93 4.24 4.24"></path><path d="m14.83 9.17 4.24-4.24"></path><path d="m14.83 14.83 4.24 4.24"></path><path d="m9.17 14.83-4.24 4.24"></path><circle cx="12" cy="12" r="4"></circle></svg>`, perm: 'view-design' }] : []),
+        ...(studentHasDesignAccess ? [{ title: 'Design', path: '/student/design', icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><path d="m4.93 4.93 4.24 4.24"></path><path d="m14.83 9.17 4.24-4.24"></path><path d="m14.83 14.83 4.24 4.24"></path><path d="m9.17 14.83-4.24 4.24"></path><circle cx="12" cy="12" r="4"></circle></svg>`, anyPerms: ['view-student', 'view-design'] }] : []),
         { title: 'Progress Reports', path: '/student/reports', icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="9" y1="18" x2="15" y2="18"></line><line x1="10" y1="14" x2="14" y2="14"></line><path d="M21 16V8a2 2 0 0 0-1.95-2H20a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2h.05A2 2 0 0 0 2 8v8a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2z"></path></svg>`, perm: 'view-student' },
         { title: 'Work Logs', path: '/student/work-logs', icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>`, perm: 'view-student' },
         { title: 'Certificates', path: '/student/certificates', icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="7"></circle><polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88"></polyline></svg>`, anyPerms: ['view-certificates', 'view-certificates-read'] },
         { title: 'Meetings', path: '/student/meetings', icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>`, perm: 'view-communication' },
         { title: 'GitHub', path: '/student/github', icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"></path></svg>`, perm: 'view-github' },
-        { title: 'Chat', path: '/student/chat', icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>`, perm: 'view-communication' }
+        { title: 'Chat', path: '/student/chat', icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>`, perm: 'view-communication' },
+        { title: 'Notifications', path: '/student/notifications', icon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>`, perm: 'view-student' }
       ];
 
       const userPerms = authStore.permissions || [];
@@ -194,7 +195,8 @@ function populateSidebarNav(sidebarNav, currentPath, authStore) {
         { title: 'Assign Module & Task', path: '/faculty/sprints', icon: iconSprints, anyPerms: ['project.module.create', 'project.task.create'] },
         { title: 'Verify Task', path: '/faculty/verify-tasks', icon: iconVerifyTask, perm: 'view-faculty' },
         { title: 'Meetings', path: '/faculty/meetings', icon: iconMeetings, perm: 'view-communication' },
-        { title: 'Report', path: '/faculty/reports', icon: iconReport, perm: 'view-faculty' }
+        { title: 'Report', path: '/faculty/reports', icon: iconReport, perm: 'view-faculty' },
+        { title: 'Notifications', path: '/faculty/notifications', icon: iconNotifications, perm: 'view-faculty' }
       ];
 
       const userPerms = authStore.permissions || [];
@@ -224,6 +226,7 @@ function populateSidebarNav(sidebarNav, currentPath, authStore) {
       const iconClients = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>`;
       const iconFinance = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"></line><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>`;
       const iconAudit = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>`;
+      const iconNotifications = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>`;
 
       const devItems = [
         { title: 'Developer Overview', path: '/developer', icon: iconOverview, perm: 'view-dashboard' },
@@ -231,6 +234,7 @@ function populateSidebarNav(sidebarNav, currentPath, authStore) {
         { title: 'Student Track Roster', path: '/developer/students', icon: iconStudents, anyPerms: ['view-dashboard', 'view-student'] },
         { title: 'Client Requirements', path: '/developer/clients', icon: iconClients, anyPerms: ['project.client_requirements.view', 'project.client_requirements.create'] },
         { title: 'Finance & Payroll (Read-Only)', path: '/developer/finance', icon: iconFinance, anyPerms: ['view-finance', 'view-finance-readonly'] },
+        { title: 'Notifications', path: '/developer/notifications', icon: iconNotifications, anyPerms: ['view-audit-notifications', 'view-dashboard'] },
         { title: 'System Audit Log', path: '/developer/audit', icon: iconAudit, perm: 'view-audit-notifications' }
       ];
 
@@ -264,6 +268,7 @@ function populateSidebarNav(sidebarNav, currentPath, authStore) {
       const iconClients = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>`;
       const iconFinance = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"></line><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>`;
       const iconAudit = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>`;
+      const iconNotifications = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>`;
 
       const directorItems = [
         { title: 'Executive Overview', path: '/director', icon: iconOverview, perm: 'view-dashboard' },
@@ -271,6 +276,7 @@ function populateSidebarNav(sidebarNav, currentPath, authStore) {
         { title: 'Student Track Roster', path: '/director/students', icon: iconStudents, anyPerms: ['view-dashboard', 'view-student'] },
         { title: 'Client Requirements', path: '/director/clients', icon: iconClients, anyPerms: ['project.client_requirements.view', 'project.client_requirements.create'] },
         { title: 'Finance & Payroll (Read-Only)', path: '/director/finance', icon: iconFinance, anyPerms: ['view-finance', 'view-finance-readonly'] },
+        { title: 'Notifications', path: '/director/notifications', icon: iconNotifications, anyPerms: ['view-audit-notifications', 'view-dashboard'] },
         { title: 'System Audit Log', path: '/director/audit', icon: iconAudit, perm: 'view-audit-notifications' }
       ];
 
@@ -377,10 +383,12 @@ function populateSidebarNav(sidebarNav, currentPath, authStore) {
     } else if (targetPortal === 'admin') {
       const iconUsers = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>`;
       const iconProjects = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>`;
+      const iconNotifications = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>`;
 
       const adminItems = [
         { title: 'User Management', path: '/admin', icon: iconUsers, anyPerms: ['system.admin', 'admin.manage_users', 'admin.manage_permissions'] },
-        { title: 'Projects', path: '/admin/projects', icon: iconProjects, anyPerms: ['view-projects', 'project.view_global', 'project.view_assigned'] }
+        { title: 'Projects', path: '/admin/projects', icon: iconProjects, anyPerms: ['view-projects', 'project.view_global', 'project.view_assigned'] },
+        { title: 'Notifications', path: '/admin/notifications', icon: iconNotifications, anyPerms: ['system.admin', 'admin.manage_users', 'admin.manage_permissions'] }
       ];
 
       const userPerms = authStore.permissions || [];
@@ -596,6 +604,18 @@ export async function DashboardLayout(contentChild, route, router) {
   const isDesignUser = authStore.role === 'design_head';
   const isProfilePage = currentPath.startsWith('/profile') || route.name === 'user-profile';
 
+  const ROLE_NOTIFICATIONS_ROUTES = {
+    director: '/director/notifications',
+    developer: '/developer/notifications',
+    coordinator: '/coordinator/notifications',
+    finance: '/finance/notifications',
+    faculty: '/faculty/notifications',
+    student: '/student/notifications',
+    admin: '/admin/notifications',
+    design_head: '/design/notifications',
+  };
+  const notificationsRoute = ROLE_NOTIFICATIONS_ROUTES[authStore.role] || '/student/notifications';
+
   let topbarTitle = 'RLABZ ERP';
   if (isDeveloperUser) {
     topbarTitle = 'DEVELOPER DASHBOARD';
@@ -727,7 +747,7 @@ export async function DashboardLayout(contentChild, route, router) {
           <span class="fin-drawer-count" id="fin-drawer-count" style="display: none;">0</span>
         </div>
         <div style="display: flex; align-items: center; gap: 8px;">
-          <a href="/student/notifications" class="fin-btn outline sm" id="btn-drawer-top-view-all" style="font-size: 0.75rem; padding: 4px 10px; font-weight: 700; text-decoration: none; border-radius: 6px;">
+          <a href="${notificationsRoute}" class="fin-btn outline sm" id="btn-drawer-top-view-all" style="font-size: 0.75rem; padding: 4px 10px; font-weight: 700; text-decoration: none; border-radius: 6px;">
             View All ↗
           </a>
           <button class="fin-drawer-close" id="fin-drawer-close" title="Close Drawer">
@@ -740,6 +760,11 @@ export async function DashboardLayout(contentChild, route, router) {
       </div>
       <div class="fin-drawer-body" id="fin-drawer-body">
         <div style="text-align:center; padding: 2rem; color: var(--text-muted); font-size: 0.9rem;">Loading notifications...</div>
+      </div>
+      <div class="fin-drawer-footer" style="padding: 12px 18px; background: #f8fafc; border-top: 1px solid var(--border-color, #e2e8f0); display: flex; justify-content: flex-end; align-items: center;">
+        <a href="${notificationsRoute}" class="fin-btn primary sm" id="btn-drawer-bottom-view-all" style="font-size: 0.78rem; padding: 6px 12px; font-weight: 700; text-decoration: none; border-radius: 8px;">
+          View All Notifications &rarr;
+        </a>
       </div>
     </div>
   `;
@@ -804,6 +829,14 @@ export async function DashboardLayout(contentChild, route, router) {
   if (bellBtn) bellBtn.addEventListener('click', openDrawer);
   if (closeBtn) closeBtn.addEventListener('click', closeDrawer);
   if (backdrop) backdrop.addEventListener('click', closeDrawer);
+
+  wrapper.querySelectorAll('#btn-drawer-top-view-all, #btn-drawer-bottom-view-all').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      closeDrawer();
+      router.push(notificationsRoute);
+    });
+  });
 
   function updateBadge(notifications) {
     const unreadCount = notifications.filter((n) => !n.is_read).length;

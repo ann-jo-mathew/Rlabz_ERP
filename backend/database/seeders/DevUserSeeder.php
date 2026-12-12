@@ -20,7 +20,7 @@ class DevUserSeeder extends Seeder
         $users = [
             [
                 'name' => 'Administrator',
-                'email' => 'admin@rajagiri.edu',
+                'email  ' => 'admin@rajagiri.edu',
                 'password' => Hash::make('admin123'),
                 'role' => 'admin',
                 'permissions' => ['system.admin', 'admin.manage_users', 'admin.manage_permissions', 'view-dashboard', 'view-coordinator', 'view-faculty', 'view-finance', 'view-finance-readonly', 'view-student', 'view-projects', 'project.view_global', 'project.view_assigned', 'project.create', 'project.close', 'project.assign_faculty', 'project.assign_students', 'project.task.update', 'project.client_requirements.view', 'project.client_requirements.create', 'view-design', 'view-github', 'view-communication', 'view-certificates', 'view-certificates-read', 'view-audit-notifications'],
@@ -37,7 +37,7 @@ class DevUserSeeder extends Seeder
                 'email' => 'developer@rajagiri.edu',
                 'password' => Hash::make('developer123'),
                 'role' => 'developer',
-                'permissions' => ['view-dashboard', 'view-finance-readonly', 'view-projects', 'view-github', 'view-audit-notifications', 'project.assign_faculty', 'project.view_global', 'project.client_requirements.view'],
+                'permissions' => ['view-dashboard', 'view-finance-readonly', 'view-projects', 'view-github', 'view-audit-notifications', 'project.create', 'project.assign_faculty', 'project.view_global', 'project.client_requirements.view'],
             ],
             [
                 'name' => 'Coordinator',

@@ -17,21 +17,32 @@ class CertificatesController extends Controller
         return $request->auth_user['sub'] ?? null;
     }
 
+    protected function hasConfiguredPermissions(Request $request): bool
+    {
+        return (bool) ($request->auth_user['permissions_configured'] ?? false);
+    }
+
+    protected function getPermissions(Request $request): array
+    {
+        $permissions = $request->auth_user['permissions'] ?? [];
+
+        return is_array($permissions) ? $permissions : [];
+    }
+
     /**
-     * Stricter check for endpoints that manage final project documents — only the
-     * Coordinator role (or the view-coordinator permission) may create/update them,
-     * mirroring CoordinatorController::isAuthorized()'s default role/permission check.
+     * Stricter check for endpoints that manage final project documents — only
+     * Coordinator (when using role defaults), view-coordinator, or system.admin.
      */
     protected function isCoordinatorAuthorized(Request $request): bool
     {
-        $role = $request->auth_user['role'] ?? null;
-        if ($role === 'coordinator') {
+        $permissions = $this->getPermissions($request);
+        if (in_array('system.admin', $permissions, true)) {
             return true;
         }
 
-        $permissions = $request->auth_user['permissions'] ?? [];
-        if (!is_array($permissions)) {
-            return false;
+        $role = $request->auth_user['role'] ?? null;
+        if (!$this->hasConfiguredPermissions($request)) {
+            return in_array($role, ['admin', 'coordinator'], true);
         }
 
         return in_array('view-coordinator', $permissions, true);
@@ -48,34 +59,46 @@ class CertificatesController extends Controller
         return $candidate;
     }
 
-    protected function isAuthorized(Request $request): bool
+    /**
+     * Full Certificates management access (list all, view project/module eligible
+     * students, issue certificates, view final documents).
+     */
+    protected function canManageCertificates(Request $request): bool
     {
-        $permissions = $request->auth_user['permissions'] ?? [];
-        if (!is_array($permissions)) {
-            return false;
+        $permissions = $this->getPermissions($request);
+        if (in_array('system.admin', $permissions, true)) {
+            return true;
+        }
+
+        $role = $request->auth_user['role'] ?? null;
+        if (!$this->hasConfiguredPermissions($request)) {
+            return in_array($role, ['admin', 'coordinator'], true);
         }
 
         return in_array('view-certificates', $permissions, true)
-            || in_array('view-certificates-read', $permissions, true)
-            || in_array('view-coordinator', $permissions, true)
-            || in_array('view-projects', $permissions, true);
+            || in_array('view-coordinator', $permissions, true);
     }
 
     /**
-     * Students may hold a general certificate-viewing permission (e.g.
-     * view-certificates-read) intended for seeing their OWN certificates on
-     * their dashboard — that permission alone must not let a student fetch an
-     * arbitrary certificate by ID or another student's list by substituting a
-     * different ID in the URL. Coordinators/faculty/director are unrestricted.
+     * Read-only access to own certificates (for students or certificate managers).
      */
-    protected function isRestrictedToOwnCertificates(Request $request): bool
+    protected function canReadOwnCertificates(Request $request): bool
     {
-        return ($request->auth_user['role'] ?? null) === 'student';
+        if ($this->canManageCertificates($request)) {
+            return true;
+        }
+
+        $role = $request->auth_user['role'] ?? null;
+        if (!$this->hasConfiguredPermissions($request)) {
+            return $role === 'student';
+        }
+
+        return in_array('view-certificates-read', $this->getPermissions($request), true);
     }
 
     public function index(Request $request)
     {
-        if (!$this->isAuthorized($request)) {
+        if (!$this->canManageCertificates($request)) {
             return response()->json(['error' => 'Forbidden'], 403);
         }
 
@@ -89,11 +112,11 @@ class CertificatesController extends Controller
 
     public function show(Request $request, Certificate $certificate)
     {
-        if (!$this->isAuthorized($request)) {
+        if (!$this->canReadOwnCertificates($request)) {
             return response()->json(['error' => 'Forbidden'], 403);
         }
 
-        if ($this->isRestrictedToOwnCertificates($request)
+        if (!$this->canManageCertificates($request)
             && (int) $certificate->student_id !== (int) $this->currentUserId($request)) {
             return response()->json(['error' => 'Forbidden'], 403);
         }
@@ -105,7 +128,7 @@ class CertificatesController extends Controller
 
     public function projectCertificates(Request $request, Project $project)
     {
-        if (!$this->isAuthorized($request)) {
+        if (!$this->canManageCertificates($request)) {
             return response()->json(['error' => 'Forbidden'], 403);
         }
 
@@ -129,6 +152,10 @@ class CertificatesController extends Controller
             return response()->json(['error' => 'Unauthorized'], 401);
         }
 
+        if (!$this->canReadOwnCertificates($request)) {
+            return response()->json(['error' => 'Forbidden'], 403);
+        }
+
         $certificates = Certificate::with(['project.faculty', 'module', 'issuer'])
             ->where('student_id', $studentId)
             ->orderBy('issue_date', 'desc')
@@ -139,11 +166,11 @@ class CertificatesController extends Controller
 
     public function studentCertificates(Request $request, User $student)
     {
-        if (!$this->isAuthorized($request)) {
+        if (!$this->canReadOwnCertificates($request)) {
             return response()->json(['error' => 'Forbidden'], 403);
         }
 
-        if ($this->isRestrictedToOwnCertificates($request)
+        if (!$this->canManageCertificates($request)
             && (int) $student->id !== (int) $this->currentUserId($request)) {
             return response()->json(['error' => 'Forbidden'], 403);
         }
@@ -163,7 +190,7 @@ class CertificatesController extends Controller
      */
     public function moduleEligibleStudents(Request $request, Module $module)
     {
-        if (!$this->isAuthorized($request)) {
+        if (!$this->canManageCertificates($request)) {
             return response()->json(['error' => 'Forbidden'], 403);
         }
 
@@ -192,7 +219,7 @@ class CertificatesController extends Controller
 
     public function store(Request $request)
     {
-        if (!$this->isAuthorized($request)) {
+        if (!$this->canManageCertificates($request)) {
             return response()->json(['error' => 'Forbidden'], 403);
         }
 
@@ -271,7 +298,7 @@ class CertificatesController extends Controller
      */
     public function finalDocuments(Request $request)
     {
-        if (!$this->isAuthorized($request)) {
+        if (!$this->canManageCertificates($request)) {
             return response()->json(['error' => 'Forbidden'], 403);
         }
 

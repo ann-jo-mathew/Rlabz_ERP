@@ -16,7 +16,10 @@ export async function OperationalCosts(route, router) {
 
   let allCosts = [];
   let renewalHistory = [];
-  let currentFilter = 'all'; // default filter
+  const urlParams = new URLSearchParams(window.location.search);
+  const initialType = (urlParams.get('type') || 'all').toLowerCase();
+  const validTypes = ['ssl', 'domain', 'api', 'hosting', 'maintenance', 'all'];
+  let currentFilter = validTypes.includes(initialType) ? initialType : 'all';
 
   let costsCurrentPage = 1;
   let sslCurrentPage = 1;
@@ -41,12 +44,12 @@ export async function OperationalCosts(route, router) {
         <div class="fin-panel-title">Operational Costs Ledger</div>
         <div class="fin-filters" style="display:flex; gap:0.5rem;">
           <select class="fin-input" id="type-filter" style="width:200px; padding:0.25rem 0.5rem; height:auto;">
-            <option value="ssl">SSL</option>
-            <option value="domain">Domain</option>
-            <option value="api">API</option>
-            <option value="hosting">Hosting</option>
-            <option value="maintenance">Maintenance & Support</option>
-            <option value="all"selected>All</option>
+            <option value="ssl" ${currentFilter === 'ssl' ? 'selected' : ''}>SSL</option>
+            <option value="domain" ${currentFilter === 'domain' ? 'selected' : ''}>Domain</option>
+            <option value="api" ${currentFilter === 'api' ? 'selected' : ''}>API</option>
+            <option value="hosting" ${currentFilter === 'hosting' ? 'selected' : ''}>Hosting</option>
+            <option value="maintenance" ${currentFilter === 'maintenance' ? 'selected' : ''}>Maintenance & Support</option>
+            <option value="all" ${currentFilter === 'all' ? 'selected' : ''}>All</option>
           </select>
         </div>
       </div>

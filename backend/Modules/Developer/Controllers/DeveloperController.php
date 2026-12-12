@@ -9,9 +9,47 @@ use Illuminate\Support\Facades\Schema;
 
 class DeveloperController extends Controller
 {
+    private function hasDeveloperPermission(Request $request, array $requiredPermissions): bool
+    {
+        $authUser = $request->input('auth_user');
+        if (!is_array($authUser)) {
+            return false;
+        }
+
+        $role = strtolower((string) ($authUser['role'] ?? ''));
+        if (!in_array($role, ['developer', 'admin'], true)) {
+            return false;
+        }
+
+        $permissionsConfigured = array_key_exists('permissions_configured', $authUser)
+            ? (bool) $authUser['permissions_configured']
+            : (array_key_exists('permissions', $authUser) && $authUser['permissions'] !== null);
+
+        if (!$permissionsConfigured) {
+            return true;
+        }
+
+        $permissions = $authUser['permissions'] ?? [];
+        if (!is_array($permissions)) {
+            return false;
+        }
+
+        if (in_array('system.admin', $permissions, true)) {
+            return true;
+        }
+
+        foreach ($requiredPermissions as $perm) {
+            if (in_array($perm, $permissions, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private function canWriteProjects(Request $request): bool
     {
-        return ($request->input('auth_user')['role'] ?? null) === 'developer';
+        return $this->hasDeveloperPermission($request, ['project.create']);
     }
 
     private function currentUserId(Request $request): ?int
@@ -406,7 +444,7 @@ class DeveloperController extends Controller
     public function getClientRequirements()
     {
         $requirements = DB::table('projects')
-            ->select('id', 'title', 'client_name', 'contact_email', 'contact_phone', 'source_type', 'brought_by', 'budget', 'expected_timeline', 'deliverables', 'created_at')
+            ->select('id', 'title', 'client_name', 'contact_email', 'contact_phone', 'source_type', 'brought_by', 'budget', 'expected_timeline', 'requirements', 'deliverables', 'created_at')
             ->orderBy('id', 'desc')
             ->get()
             ->map(function ($req) {
@@ -655,6 +693,9 @@ class DeveloperController extends Controller
      */
     public function updateProposalStatus(Request $request, $proposalId)
     {
+        if (!$this->canWriteProjects($request)) {
+            return response()->json(['error' => 'Forbidden: only authorized Developer or Admin can update proposals'], 403);
+        }
         $request->validate([
             'status' => 'required|in:accepted,rejected',
             'faculty_id' => 'nullable|string',
@@ -757,6 +798,9 @@ class DeveloperController extends Controller
      */
     public function assignFaculty(Request $request, $projectId)
     {
+        if (!$this->hasDeveloperPermission($request, ['project.assign_faculty'])) {
+            return response()->json(['error' => 'Forbidden: only authorized Developer or Admin can assign faculty'], 403);
+        }
         $request->validate([
             'faculty_id' => ['required', 'integer', 'exists:users,id'],
         ]);

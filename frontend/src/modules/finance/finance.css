@@ -51,69 +51,7 @@
 
 .fin-back-link:hover { color: var(--primary-hover); gap: 10px; }
 
-/* ── KPI Summary Strip ─────────────────────────────────────── */
-.fin-kpi-strip {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 1rem;
-  margin-bottom: 2rem;
-}
-
-@media (max-width: 1100px) { .fin-kpi-strip { grid-template-columns: repeat(2, 1fr); } }
-@media (max-width: 600px)  { .fin-kpi-strip { grid-template-columns: 1fr; } }
-
-.fin-kpi-card {
-  border-radius: var(--radius-lg);
-  padding: 1.4rem 1.6rem;
-  color: #fff;
-  position: relative;
-  overflow: hidden;
-  transition: var(--transition);
-  cursor: default;
-}
-
-.fin-kpi-card:hover { transform: translateY(-3px); box-shadow: var(--shadow-lg); }
-
-.fin-kpi-card::after {
-  content: '';
-  position: absolute;
-  top: -30px; right: -30px;
-  width: 110px; height: 110px;
-  border-radius: 50%;
-  background: rgba(255,255,255,0.12);
-  pointer-events: none;
-}
-
-.fin-kpi-card .kpi-label {
-  font-size: 0.78rem;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  opacity: 0.85;
-  margin-bottom: 0.4rem;
-}
-
-.fin-kpi-card .kpi-value {
-  font-size: 1.85rem;
-  font-weight: 800;
-  letter-spacing: -0.02em;
-  line-height: 1.1;
-}
-
-.fin-kpi-card .kpi-sub {
-  font-size: 0.78rem;
-  opacity: 0.75;
-  margin-top: 0.35rem;
-}
-
-.fin-kpi-card.primary    { background: linear-gradient(135deg, var(--primary), var(--primary-hover)); }
-.fin-kpi-card.blue       { background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 100%); box-shadow: 0 4px 14px rgba(37, 99, 235, 0.25); }
-.fin-kpi-card.dark-green { background: linear-gradient(135deg, #064e3b 0%, #059669 100%); box-shadow: 0 4px 14px rgba(5, 150, 105, 0.25); }
-.fin-kpi-card.teal       { background: linear-gradient(135deg, #00897B, #00796B); }
-.fin-kpi-card.indigo     { background: linear-gradient(135deg, #6366f1, #4f46e5); }
-.fin-kpi-card.purple     { background: linear-gradient(135deg, #a855f7, #9333ea); }
-.fin-kpi-card.warning    { background: linear-gradient(135deg, #f59e0b, #d97706); }
-.fin-kpi-card.danger     { background: linear-gradient(135deg, #ef4444, #dc2626); }
+/* ── KPI Summary Strip uses shared definitions in src/core/styles/main.css ── */
 
 /* ── Section Panel ─────────────────────────────────────────── */
 .fin-panel {

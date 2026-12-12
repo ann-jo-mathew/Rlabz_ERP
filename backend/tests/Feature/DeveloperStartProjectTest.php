@@ -40,7 +40,7 @@ class DeveloperStartProjectTest extends TestCase
         parent::tearDown();
     }
 
-    private function createUser(string $role, array $permissions = []): object
+    private function createUser(string $role, ?array $permissions = null): object
     {
         // Login only accepts @rajagiri.edu addresses; the unique prefix keeps these clear of real accounts.
         $email = 'developer-start-test-' . $role . '-' . uniqid() . '@rajagiri.edu';
@@ -49,7 +49,7 @@ class DeveloperStartProjectTest extends TestCase
             'email' => $email,
             'password' => Hash::make(self::PASSWORD),
             'role' => $role,
-            'permissions' => json_encode($permissions),
+            'permissions' => $permissions === null ? null : json_encode($permissions),
             'created_at' => now(),
             'updated_at' => now(),
         ]);

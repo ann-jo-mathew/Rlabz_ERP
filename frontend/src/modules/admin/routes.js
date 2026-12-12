@@ -54,6 +54,17 @@ const routes = [
           moduleName: 'admin',
           allowedRoles: ['admin'],
         }
+      },
+      {
+        path: 'notifications',
+        name: 'admin-notifications',
+        title: 'ADMIN NOTIFICATIONS',
+        component: () => import('@/core/views/SystemNotifications.js'),
+        meta: {
+          requiresAuth: true,
+          moduleName: 'admin',
+          allowedRoles: ['admin'],
+        }
       }
     ]
   }

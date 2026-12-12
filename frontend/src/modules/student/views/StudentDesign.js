@@ -219,12 +219,13 @@ export async function StudentDesign(route, router) {
   // Helper: Resolve media URL cleanly without hardcoding localhost
   function resolveMediaUrl(url) {
     if (!url) return '';
-    if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('blob:')) return url;
-    if (url.startsWith('/storage/')) {
+    const normalized = url.replace(/^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(\/storage\/.*)$/i, '$1');
+    if (normalized.startsWith('http://') || normalized.startsWith('https://') || normalized.startsWith('blob:')) return normalized;
+    if (normalized.startsWith('/storage/')) {
       const origin = API_BASE.replace(/\/api\/?$/, '');
-      return `${origin}${url}`;
+      return `${origin}${normalized}`;
     }
-    return url;
+    return normalized;
   }
 
   // Helper: Render Brand Colors without [object Object]

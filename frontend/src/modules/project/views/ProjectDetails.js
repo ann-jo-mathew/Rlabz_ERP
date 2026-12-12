@@ -18,8 +18,13 @@ export async function ProjectDetails(route, router) {
   // Helper to determine if permissions allow actions
   const canViewAssignments = role === 'director' || role === 'coordinator' || role === 'developer';
   const canViewTeamTab = canViewAssignments || permissions.includes('project.team.view') || permissions.includes('project.view_assigned') || isStudent;
-  const canViewFinanceTab = role !== 'faculty' && (!isStudent || permissions.includes('view-finance') || permissions.includes('view-finance-readonly'));
-  const canSeeBudget = !isStudent || permissions.includes('view-finance') || permissions.includes('view-finance-readonly');
+  const hasFinanceAccess = !isStudent && role !== 'faculty' && (
+    permissions.includes('view-finance') ||
+    permissions.includes('view-finance-readonly') ||
+    permissions.includes('system.admin')
+  );
+  const canViewFinanceTab = hasFinanceAccess;
+  const canSeeBudget = hasFinanceAccess;
   const canExportDossier = isStudent || permissions.includes('project.history.view');
   const canUpdateOwnTaskStatus = isStudent && permissions.includes('project.task.update');
   const canCreateTask = (permissions.includes('project.task.create') || role === 'faculty' || role === 'coordinator' || role === 'developer') && role !== 'director' && role !== 'admin';
@@ -2006,6 +2011,7 @@ export async function ProjectDetails(route, router) {
 
   // Finance Logic
   const loadFinance = async () => {
+    if (!canViewFinanceTab) return;
     const totalEl = container.querySelector('#fin-total');
     const recEl = container.querySelector('#fin-received');
     const remEl = container.querySelector('#fin-remaining');

@@ -56,6 +56,12 @@ const routes = [
         component: () => import('./views/FinancialReports.js')
       },
       {
+        path: 'notifications',
+        name: 'finance-notifications',
+        title: 'FINANCE NOTIFICATIONS',
+        component: () => import('./views/FinanceNotifications.js')
+      },
+      {
         path: 'profile',
         name: 'finance-profile',
         title: 'USER PROFILE & SECURITY',

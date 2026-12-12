@@ -56,6 +56,12 @@ const developerChildren = [
     component: () => import('./views/DeveloperAuditLog.js')
   },
   {
+    path: 'notifications',
+    name: 'developer-dashboard-notifications',
+    title: 'DEVELOPER NOTIFICATIONS',
+    component: () => import('@/core/views/SystemNotifications.js')
+  },
+  {
     path: 'github',
     name: 'developer-dashboard-github',
     title: 'DEVELOPER DASHBOARD',

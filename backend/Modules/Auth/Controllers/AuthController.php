@@ -20,9 +20,10 @@ class AuthController extends Controller
             'name' => 'required|string|max:150',
             'email' => 'required|string|email|max:255|unique:users',
             'password' => 'required|string|min:6',
-            'role' => 'required|in:director,coordinator,finance,faculty,student,developer,design_head,admin',
+            'role' => 'nullable|in:student',
             'phone' => 'nullable|string|max:20',
         ]);
+        $validated['role'] = 'student';
         $validated['password'] = Hash::make($validated['password']);
         $validated['permissions'] = json_encode([]); // Default empty permissions
         
@@ -30,6 +31,9 @@ class AuthController extends Controller
         $user = DB::table('users')->where('id', $userId)->first();
         
         $token = $this->generateJwt($user);
+        if ($user) {
+            unset($user->password);
+        }
         
         return response()->json([
             'message' => 'User registered successfully',
@@ -77,7 +81,108 @@ class AuthController extends Controller
             'created_at' => now()
         ]);
 
+        if (($user->role ?? null) === 'student') {
+            $this->ensureInitialNotificationsForStudent((int) $user->id);
+        }
+
         return $this->respondWithToken($token, $user);
+    }
+
+    /**
+     * Seed initial activity notifications once on student login when none exist yet,
+     * keeping GET /api/student/notifications strictly read-only.
+     */
+    private function ensureInitialNotificationsForStudent(int $studentId): void
+    {
+        if (DB::table('notifications')->where('user_id', $studentId)->exists()) {
+            return;
+        }
+
+        $initialNotifs = [];
+        $seenMessages = [];
+
+        $meetings = DB::table('meetings')
+            ->join('meeting_participants', 'meetings.id', '=', 'meeting_participants.meeting_id')
+            ->where('meeting_participants.user_id', $studentId)
+            ->orderBy('meetings.scheduled_at', 'desc')
+            ->limit(3)
+            ->select('meetings.title', 'meetings.scheduled_at')
+            ->get();
+
+        foreach ($meetings as $m) {
+            $schedDate = date('M d', strtotime($m->scheduled_at));
+            $msg = "{$m->title} meeting scheduled for {$schedDate}";
+            if (isset($seenMessages[$msg])) {
+                continue;
+            }
+            $seenMessages[$msg] = true;
+            $initialNotifs[] = [
+                'user_id' => $studentId,
+                'type' => 'meeting',
+                'message' => $msg,
+                'is_read' => false,
+                'created_at' => now()->subHours(2),
+                'updated_at' => now()->subHours(2),
+            ];
+        }
+
+        $workLogs = DB::table('student_work_logs')
+            ->join('project_student', 'project_student.id', '=', 'student_work_logs.project_student_id')
+            ->where('project_student.student_id', $studentId)
+            ->orderBy('student_work_logs.created_at', 'desc')
+            ->limit(2)
+            ->select('student_work_logs.work_date')
+            ->get();
+
+        foreach ($workLogs as $wl) {
+            $logDate = date('M d', strtotime($wl->work_date));
+            $msg = "Daily Work Log for {$logDate} successfully submitted";
+            if (isset($seenMessages[$msg])) {
+                continue;
+            }
+            $seenMessages[$msg] = true;
+            $initialNotifs[] = [
+                'user_id' => $studentId,
+                'type' => 'work_log',
+                'message' => $msg,
+                'is_read' => false,
+                'created_at' => now()->subDays(1),
+                'updated_at' => now()->subDays(1),
+            ];
+        }
+
+        $projectIds = DB::table('project_student')
+            ->where('student_id', $studentId)
+            ->pluck('project_id');
+
+        if ($projectIds->isNotEmpty()) {
+            $repos = DB::table('github_repositories')
+                ->join('projects', 'projects.id', '=', 'github_repositories.project_id')
+                ->whereIn('github_repositories.project_id', $projectIds)
+                ->select('projects.title')
+                ->limit(2)
+                ->get();
+
+            foreach ($repos as $r) {
+                $msg = "GitHub repository URL updated for {$r->title}";
+                if (isset($seenMessages[$msg])) {
+                    continue;
+                }
+                $seenMessages[$msg] = true;
+                $initialNotifs[] = [
+                    'user_id' => $studentId,
+                    'type' => 'github',
+                    'message' => $msg,
+                    'is_read' => false,
+                    'created_at' => now()->subDays(2),
+                    'updated_at' => now()->subDays(2),
+                ];
+            }
+        }
+
+        if (!empty($initialNotifs)) {
+            DB::table('notifications')->insert($initialNotifs);
+        }
     }
 
     /**
@@ -245,6 +350,7 @@ class AuthController extends Controller
 
         // Convert stdClass to array for mutation if using DB facade
         $userArray = (array) $user;
+        unset($userArray['password']);
         $userArray['defaultRoute'] = $defaultRoute;
         $userArray['modules'] = $derivedModules;
         $userArray['permissions'] = $userPermissions;
@@ -557,8 +663,7 @@ class AuthController extends Controller
             'bio' => 'nullable|string|max:1000',
             'location' => 'nullable|string|max:150',
             'department' => 'nullable|string|max:150',
-            'avatar' => 'nullable|string',
-            'photo_url' => 'nullable|string',
+            'photo_url' => 'nullable|string|max:500',
         ]);
 
         $updateData = [
@@ -571,11 +676,10 @@ class AuthController extends Controller
         $updateData['location'] = $validated['location'] ?? 'Kochi, India';
         $updateData['department'] = $validated['department'] ?? null;
         
-        if (array_key_exists('photo_url', $validated) || array_key_exists('avatar', $validated)) {
-            $photo = $validated['photo_url'] ?? ($validated['avatar'] ?? null);
+        if (array_key_exists('photo_url', $validated)) {
+            $photo = $validated['photo_url'] ?? null;
             $cleanPhoto = (!empty($photo) && is_string($photo)) ? trim($photo) : null;
             $updateData['profile_photo_path'] = $cleanPhoto;
-            $updateData['avatar'] = $cleanPhoto;
         }
 
         DB::table('users')->where('id', $userId)->update($updateData);

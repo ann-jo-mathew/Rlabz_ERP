@@ -24,7 +24,7 @@ class FullDatabaseDemoSeeder extends Seeder
                 'email' => 'developer@rajagiri.edu',
                 'password' => Hash::make('developer123'),
                 'role' => 'developer',
-                'permissions' => json_encode(['view-dashboard', 'view-finance-readonly', 'view-projects', 'view-github', 'view-audit-notifications', 'project.assign_faculty', 'project.view_global', 'project.client_requirements.view']),
+                'permissions' => json_encode(['view-dashboard', 'view-finance-readonly', 'view-projects', 'view-github', 'view-audit-notifications', 'project.create', 'project.assign_faculty', 'project.view_global', 'project.client_requirements.view']),
             ],
             [
                 'name' => 'Test Coordinator',

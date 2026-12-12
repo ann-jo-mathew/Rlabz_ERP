@@ -16,18 +16,36 @@ class ProjectController extends Controller
     private function checkPermission(Request $request, $permission)
     {
         $user = $request->input('auth_user');
-        $role = $user['role'] ?? '';
+        $role = strtolower((string) ($user['role'] ?? ''));
 
-        if ($role === 'director' && in_array($permission, ['project.create', 'project.close'])) {
+        if ($role === 'director' && in_array($permission, ['project.create', 'project.close'], true)) {
             abort(403, 'Forbidden: Director has read-only access to projects');
         }
 
-        if (in_array($permission, ['project.create', 'project.close']) && in_array($role, ['developer', 'coordinator'])) {
-            return;
+        $permissionsConfigured = is_array($user) && array_key_exists('permissions_configured', $user)
+            ? (bool) $user['permissions_configured']
+            : (is_array($user) && array_key_exists('permissions', $user) && $user['permissions'] !== null);
+
+        if (!$permissionsConfigured) {
+            if (in_array($permission, ['project.create', 'project.close'], true) && in_array($role, ['developer', 'coordinator', 'admin'], true)) {
+                return;
+            }
+            if ($role === 'admin') {
+                return;
+            }
+            abort(403, 'Forbidden: Missing permission ' . $permission);
         }
 
         $permissions = $user['permissions'] ?? [];
-        if (!in_array($permission, $permissions)) {
+        if (!is_array($permissions)) {
+            abort(403, 'Forbidden: Missing permission ' . $permission);
+        }
+
+        if (in_array('system.admin', $permissions, true)) {
+            return;
+        }
+
+        if (!in_array($permission, $permissions, true)) {
             abort(403, 'Forbidden: Missing permission ' . $permission);
         }
     }
@@ -35,20 +53,36 @@ class ProjectController extends Controller
     private function getUserId(Request $request)
     {
         $user = $request->input('auth_user');
-        return $user['sub'] ?? ($user['id'] ?? null);
+        $sub = is_array($user) ? ($user['sub'] ?? null) : null;
+        return ($sub !== null && (int) $sub > 0) ? (int) $sub : null;
     }
 
     private function canAccessProject(array $user, int $projectId): bool
     {
-        $role = $user['role'] ?? '';
-        $permissions = $user['permissions'] ?? [];
+        $role = strtolower((string) ($user['role'] ?? ''));
+        $permissions = is_array($user['permissions'] ?? null) ? $user['permissions'] : [];
+        $permissionsConfigured = array_key_exists('permissions_configured', $user)
+            ? (bool) $user['permissions_configured']
+            : (array_key_exists('permissions', $user) && $user['permissions'] !== null);
 
-        if (in_array($role, ['director', 'coordinator', 'developer', 'admin'], true) || in_array('project.view_global', $permissions, true)) {
-            return true;
+        if ($permissionsConfigured) {
+            if (in_array('system.admin', $permissions, true) || in_array('project.view_global', $permissions, true)) {
+                return true;
+            }
+            if (!in_array('project.view_assigned', $permissions, true) && !in_array('view-projects', $permissions, true)) {
+                return false;
+            }
+        } else {
+            if (in_array($role, ['director', 'coordinator', 'developer', 'admin'], true)) {
+                return true;
+            }
+            if (!in_array($role, ['faculty', 'student'], true)) {
+                return false;
+            }
         }
 
-        if (!in_array('project.view_assigned', $permissions, true) && !in_array($role, ['faculty', 'student'], true)) {
-            return false;
+        if (in_array($role, ['director', 'coordinator', 'developer', 'admin'], true)) {
+            return true;
         }
 
         $userId = $user['sub'] ?? ($user['id'] ?? null);
@@ -268,15 +302,26 @@ class ProjectController extends Controller
 
     public function index(Request $request)
     {
-        $user = $request->input('auth_user');
-        $role = $user['role'] ?? '';
-        $permissions = $user['permissions'] ?? [];
-        
+        $user = $request->input('auth_user') ?? [];
+        $role = strtolower((string) ($user['role'] ?? ''));
+        $permissions = is_array($user['permissions'] ?? null) ? $user['permissions'] : [];
+        $permissionsConfigured = array_key_exists('permissions_configured', $user)
+            ? (bool) $user['permissions_configured']
+            : (array_key_exists('permissions', $user) && $user['permissions'] !== null);
+
         $query = Project::query();
 
-        if ($role === 'director' || $role === 'coordinator' || $role === 'developer' || $role === 'admin' || in_array('project.view_global', $permissions, true)) {
+        $hasGlobal = $permissionsConfigured
+            ? (in_array('system.admin', $permissions, true) || in_array('project.view_global', $permissions, true) || (in_array($role, ['director', 'coordinator', 'developer', 'admin'], true) && in_array('view-projects', $permissions, true)))
+            : in_array($role, ['director', 'coordinator', 'developer', 'admin'], true);
+
+        $hasAssigned = $permissionsConfigured
+            ? (in_array('project.view_assigned', $permissions, true) || in_array('view-projects', $permissions, true))
+            : in_array($role, ['faculty', 'student'], true);
+
+        if ($hasGlobal) {
             // Can see all projects
-        } elseif ($role === 'faculty' || $role === 'student' || in_array('project.view_assigned', $permissions, true)) {
+        } elseif ($hasAssigned) {
             $userId = $this->getUserId($request);
             if ($role === 'faculty') {
                 $query->whereHas('faculty', function($sub) use ($userId) {
@@ -353,14 +398,17 @@ class ProjectController extends Controller
     public function getFaculties(Request $request)
     {
         $user = $request->input('auth_user') ?? [];
-        $role = $user['role'] ?? '';
-        $permissions = $user['permissions'] ?? [];
+        $role = strtolower((string) ($user['role'] ?? ''));
+        $permissions = is_array($user['permissions'] ?? null) ? $user['permissions'] : [];
+        $permissionsConfigured = array_key_exists('permissions_configured', $user)
+            ? (bool) $user['permissions_configured']
+            : (array_key_exists('permissions', $user) && $user['permissions'] !== null);
 
-        if (
-            !in_array($role, ['director', 'developer', 'coordinator', 'admin', 'finance', 'design_head'], true) &&
-            !in_array('project.view_global', $permissions, true) &&
-            !in_array('project.assign_faculty', $permissions, true)
-        ) {
+        $allowed = $permissionsConfigured
+            ? (in_array('system.admin', $permissions, true) || in_array('project.view_global', $permissions, true) || in_array('project.assign_faculty', $permissions, true) || in_array('view-projects', $permissions, true))
+            : in_array($role, ['director', 'developer', 'coordinator', 'admin', 'finance', 'design_head'], true);
+
+        if (!$allowed) {
             return response()->json(['error' => 'Forbidden'], 403);
         }
 
@@ -419,11 +467,13 @@ class ProjectController extends Controller
     public function updateProposalStatus(Request $request, $id)
     {
         $user = $request->input('auth_user') ?? [];
-        $role = $user['role'] ?? '';
+        $role = strtolower((string) ($user['role'] ?? ''));
 
-        if ($role !== 'developer') {
+        if (!in_array($role, ['developer', 'admin'], true)) {
             return response()->json(['error' => 'Forbidden: only Developer can accept or reject a proposal'], 403);
         }
+
+        $this->checkPermission($request, 'project.create');
 
         $request->validate([
             'status' => 'required|in:accepted,rejected',
@@ -491,11 +541,13 @@ class ProjectController extends Controller
     public function startProject(Request $request, $id)
     {
         $user = $request->input('auth_user') ?? [];
-        $role = $user['role'] ?? '';
+        $role = strtolower((string) ($user['role'] ?? ''));
 
-        if (!in_array($role, ['developer', 'coordinator'], true)) {
+        if (!in_array($role, ['developer', 'coordinator', 'admin'], true)) {
             return response()->json(['error' => 'Forbidden: only Developer or Coordinator can start a project'], 403);
         }
+
+        $this->checkPermission($request, 'project.create');
 
         $project = Project::find($id);
         if (!$project) {
@@ -567,14 +619,18 @@ class ProjectController extends Controller
             $validated['priority'] = 'normal';
         }
 
-        $validated['created_by'] = $this->getUserId($request) ?? 1;
+        $userId = $this->getUserId($request);
+        if (!$userId) {
+            return response()->json(['error' => 'Unauthorized'], 401);
+        }
+        $validated['created_by'] = $userId;
 
         $project = Project::create($validated);
 
         DB::table('audit_logs')->insert([
             'action' => 'Project Created',
             'description' => "Project {$project->id} created.",
-            'user_id' => $this->getUserId($request) ?? 1,
+            'user_id' => $userId,
             'created_at' => now(),
         ]);
 
@@ -689,18 +745,31 @@ class ProjectController extends Controller
     public function storeRequirementChange(Request $request, $id)
     {
         $user = $request->input('auth_user') ?? [];
-        $role = $user['role'] ?? '';
-        $permissions = $user['permissions'] ?? [];
+        $role = strtolower((string) ($user['role'] ?? ''));
+        $permissions = is_array($user['permissions'] ?? null) ? $user['permissions'] : [];
+        $permissionsConfigured = array_key_exists('permissions_configured', $user)
+            ? (bool) $user['permissions_configured']
+            : (array_key_exists('permissions', $user) && $user['permissions'] !== null);
 
         if ($role === 'director') {
             return response()->json(['error' => 'Forbidden: Director has read-only access to client requirements'], 403);
         }
 
-        if (
-            !in_array($role, ['coordinator', 'developer', 'admin'], true) &&
-            !in_array('project.client_requirements.create', $permissions, true)
-        ) {
+        $allowed = $permissionsConfigured
+            ? (in_array('system.admin', $permissions, true) || in_array('project.client_requirements.create', $permissions, true))
+            : in_array($role, ['coordinator', 'developer', 'admin'], true);
+
+        if (!$allowed) {
             return response()->json(['error' => 'Forbidden: Missing permission project.client_requirements.create'], 403);
+        }
+
+        $project = DB::table('projects')->where('id', $id)->first();
+        if (!$project) {
+            return response()->json(['error' => 'Project not found'], 404);
+        }
+
+        if (!$this->canAccessProject($user, (int) $project->id)) {
+            return response()->json(['error' => 'Forbidden: Not assigned to this project'], 403);
         }
 
         $validated = $request->validate([
@@ -713,7 +782,7 @@ class ProjectController extends Controller
         ]);
 
         $requirement = ClientRequirement::where('id', $validated['client_requirement_id'])
-            ->where('project_id', $id)
+            ->where('project_id', $project->id)
             ->first();
 
         if (!$requirement) {
@@ -722,15 +791,32 @@ class ProjectController extends Controller
 
         $userId = $this->getUserId($request);
         if (!$userId) {
-            return response()->json(['error' => 'Unable to identify current user'], 400);
+            return response()->json(['error' => 'Unable to identify current user'], 401);
         }
 
-        $change = RequirementChange::create([
+        $now = now();
+        $attributes = [
             'client_requirement_id' => $requirement->id,
+            'previous_description' => $requirement->description,
+            'new_description' => $validated['new_description'] ?? null,
+            'change_description' => $validated['change_description'],
+            'reason' => $validated['reason'] ?? null,
+            'previous_document_path' => $requirement->document_path ?? null,
+            'new_document_path' => $validated['new_document_path'] ?? null,
+            'requested_by' => $userId,
+            'status' => 'pending',
+            'approved_by' => null,
+            'approved_at' => null,
+            'changed_on' => $validated['changed_on'] ?? $now,
             'previous_value' => json_encode($requirement),
             'updated_value' => json_encode($validated),
             'changed_by' => $userId,
-        ]);
+        ];
+        if (Schema::hasColumn('requirement_changes', 'project_id')) {
+            $attributes['project_id'] = (int) $requirement->project_id;
+        }
+
+        $change = RequirementChange::create($attributes);
 
         return response()->json([
             'status' => 'success',
@@ -873,15 +959,35 @@ class ProjectController extends Controller
 
     public function verifyGithubRepo(Request $request, $id)
     {
-        $user = $request->input('auth_user');
-        $role = $user['role'] ?? '';
+        $user = $request->input('auth_user') ?? [];
+        $role = strtolower((string) ($user['role'] ?? ''));
+        $permissions = is_array($user['permissions'] ?? null) ? $user['permissions'] : [];
+        $permissionsConfigured = array_key_exists('permissions_configured', $user)
+            ? (bool) $user['permissions_configured']
+            : (array_key_exists('permissions', $user) && $user['permissions'] !== null);
 
-        // Allow faculty, coordinator, director, developer, and admin — never students
         if (!in_array($role, ['faculty', 'coordinator', 'director', 'developer', 'admin'], true)) {
             return response()->json(['error' => 'Forbidden: Only faculty or coordinators can verify repository.'], 403);
         }
 
+        if ($permissionsConfigured && !in_array('system.admin', $permissions, true) && !in_array('view-github', $permissions, true)) {
+            return response()->json(['error' => 'Forbidden: Missing view-github permission.'], 403);
+        }
+
         $userId = $this->getUserId($request);
+        if (!$userId) {
+            return response()->json(['error' => 'Unauthorized'], 401);
+        }
+
+        if ($role === 'faculty') {
+            $isAssigned = DB::table('project_faculty')
+                ->where('project_id', $id)
+                ->where('faculty_id', $userId)
+                ->exists();
+            if (!$isAssigned) {
+                return response()->json(['error' => 'Forbidden: You are not assigned to this project.'], 403);
+            }
+        }
 
         $repo = DB::table('github_repositories')->where('project_id', $id)->first();
         if (!$repo) {
@@ -900,7 +1006,7 @@ class ProjectController extends Controller
         DB::table('audit_logs')->insert([
             'action' => 'GitHub Repository Verified',
             'description' => "GitHub repository for project {$id} was verified.",
-            'user_id' => $userId ?? 1,
+            'user_id' => $userId,
             'created_at' => now(),
         ]);
 

@@ -15,6 +15,9 @@ export async function DesignReports(route, router) {
 
   let reportData = null;
   let searchQuery = '';
+  let projectFilter = 'all';
+  let workTypeFilter = 'all';
+  let statusFilter = 'all';
   let currentPage = 1;
   const itemsPerPage = 8;
 
@@ -32,7 +35,12 @@ export async function DesignReports(route, router) {
 
   async function loadData() {
     try {
-      const res = await fetch(`${API_BASE}/design/reports`, { headers }).then(r => r.ok ? r.json() : null);
+      const params = new URLSearchParams();
+      if (projectFilter !== 'all') params.set('project_filter', projectFilter);
+      if (workTypeFilter !== 'all') params.set('work_type', workTypeFilter);
+      if (statusFilter !== 'all') params.set('status', statusFilter);
+      const qs = params.toString();
+      const res = await fetch(`${API_BASE}/design/reports${qs ? `?${qs}` : ''}`, { headers }).then(r => r.ok ? r.json() : null);
       if (res && res.status === 'success') {
         reportData = res;
       }
@@ -79,6 +87,15 @@ export async function DesignReports(route, router) {
       csv += `"${r.name}",${r.tickets_raised},${r.total_revisions},${avg}\n`;
     });
 
+    const projRows = reportData.byProject || [];
+    if (projRows.length > 0) {
+      csv += '\nPROJECT-WISE SUMMARY\n';
+      csv += 'Project / Category,Relation Type,Total Requests,Completed,Pending,Estimated Hours,Actual Logged Hours\n';
+      projRows.forEach(p => {
+        csv += `"${p.label}",${p.project_relation_type},${p.total_requests},${p.completed_requests},${p.pending_requests},${p.estimated_hours},${p.actual_logged_hours}\n`;
+      });
+    }
+
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -103,6 +120,15 @@ export async function DesignReports(route, router) {
 
     const byDiv = reportData?.byDivision || {};
     const turnaround = reportData?.turnaroundByType || {};
+    const projSummary = reportData?.projectSummary || {
+      totalRequests: m.totalRequests || 0,
+      completedRequests: 0,
+      pendingRequests: m.activeRequests || 0,
+      estimatedHours: 0,
+      actualLoggedHours: 0
+    };
+    const byProject = reportData?.byProject || [];
+    const availableProjects = reportData?.availableProjects || [];
     const allRequesters = (reportData?.revisionsByRequester || []).filter(r => {
       if (!searchQuery) return true;
       return (r.name || '').toLowerCase().includes(searchQuery.toLowerCase());
@@ -143,32 +169,65 @@ export async function DesignReports(route, router) {
               </button>
             </div>
           </div>
+
+          <!-- Report Filters (Project, Work Type, Status) -->
+          <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid #f1f5f9; align-items: flex-end;">
+            <div style="flex: 1.5; min-width: 220px;">
+              <label style="display: block; font-size: 0.72rem; font-weight: 700; color: #64748b; text-transform: uppercase; margin-bottom: 4px;">Project Filter</label>
+              <select id="report-filter-project" class="fin-input" style="width: 100%;">
+                <option value="all" ${projectFilter === 'all' ? 'selected' : ''}>All Projects</option>
+                <option value="external" ${projectFilter === 'external' ? 'selected' : ''}>External Projects</option>
+                <option value="general" ${projectFilter === 'general' ? 'selected' : ''}>General Creative Work</option>
+                <option value="none" ${projectFilter === 'none' ? 'selected' : ''}>Not Project Linked</option>
+                ${availableProjects.map(p => `<option value="${p.id}" ${String(projectFilter) === String(p.id) ? 'selected' : ''}>${p.title}</option>`).join('')}
+              </select>
+            </div>
+            <div style="flex: 1; min-width: 160px;">
+              <label style="display: block; font-size: 0.72rem; font-weight: 700; color: #64748b; text-transform: uppercase; margin-bottom: 4px;">Work Type</label>
+              <select id="report-filter-work-type" class="fin-input" style="width: 100%;">
+                <option value="all" ${workTypeFilter === 'all' ? 'selected' : ''}>All Work Types</option>
+                <option value="poster" ${workTypeFilter === 'poster' ? 'selected' : ''}>Poster / Static</option>
+                <option value="social_creative" ${workTypeFilter === 'social_creative' ? 'selected' : ''}>Social Creative</option>
+                <option value="video_motion" ${workTypeFilter === 'video_motion' ? 'selected' : ''}>Video / Motion</option>
+                <option value="presentation" ${workTypeFilter === 'presentation' ? 'selected' : ''}>Presentation / Doc</option>
+                <option value="other" ${workTypeFilter === 'other' ? 'selected' : ''}>Other Work</option>
+              </select>
+            </div>
+            <div style="flex: 1; min-width: 150px;">
+              <label style="display: block; font-size: 0.72rem; font-weight: 700; color: #64748b; text-transform: uppercase; margin-bottom: 4px;">Completion Status</label>
+              <select id="report-filter-status" class="fin-input" style="width: 100%;">
+                <option value="all" ${statusFilter === 'all' ? 'selected' : ''}>All Statuses</option>
+                <option value="completed" ${statusFilter === 'completed' ? 'selected' : ''}>Completed (Approved / Closed)</option>
+                <option value="pending" ${statusFilter === 'pending' ? 'selected' : ''}>Pending / In Progress</option>
+              </select>
+            </div>
+          </div>
         </div>
 
         <!-- 4 Key SLA Metric Cards (Finance Pattern) -->
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 1rem;">
-          <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 1.25rem; box-shadow: 0 1px 3px rgba(0,0,0,0.03);">
-            <div style="font-size: 0.8rem; font-weight: 700; color: #64748b; text-transform: uppercase;">On-Time Delivery Rate</div>
-            <div style="font-size: 2rem; font-weight: 900; color: #059669; margin: 0.35rem 0;">${m.onTimePercentage}%</div>
-            <div style="font-size: 0.78rem; color: #64748b;">Against committed designer dates</div>
+        <div class="fin-kpi-strip" style="margin-bottom: 0;">
+          <div class="fin-kpi-card dark-green design-report-clickable" data-route="/design/tickets?status=Approved" style="cursor: pointer;" title="Click to filter Approved tickets">
+            <div class="kpi-label">On-Time Delivery Rate</div>
+            <div class="kpi-value">${m.onTimePercentage}%</div>
+            <div class="kpi-sub">Against committed designer dates</div>
           </div>
 
-          <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 1.25rem; box-shadow: 0 1px 3px rgba(0,0,0,0.03);">
-            <div style="font-size: 0.8rem; font-weight: 700; color: #64748b; text-transform: uppercase;">Avg Revision Rounds</div>
-            <div style="font-size: 2rem; font-weight: 900; color: #d97706; margin: 0.35rem 0;">${m.avgRevisionRounds}</div>
-            <div style="font-size: 0.78rem; color: #64748b;">Target: &le; 1.5 rounds per ticket</div>
+          <div class="fin-kpi-card warning design-report-clickable" data-route="/design/tickets?status=Revision" style="cursor: pointer;" title="Click to filter tickets in Revision">
+            <div class="kpi-label">Avg Revision Rounds</div>
+            <div class="kpi-value">${m.avgRevisionRounds}</div>
+            <div class="kpi-sub">Target: &le; 1.5 rounds per ticket</div>
           </div>
 
-          <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 1.25rem; box-shadow: 0 1px 3px rgba(0,0,0,0.03);">
-            <div style="font-size: 0.8rem; font-weight: 700; color: #64748b; text-transform: uppercase;">Total Historical Volume</div>
-            <div style="font-size: 2rem; font-weight: 900; color: #0284c7; margin: 0.35rem 0;">${m.totalRequests}</div>
-            <div style="font-size: 0.78rem; color: #64748b;">All created design briefs</div>
+          <div class="fin-kpi-card blue design-report-clickable" data-route="/design/tickets" style="cursor: pointer;" title="Click to view all design tickets">
+            <div class="kpi-label">Total Historical Volume</div>
+            <div class="kpi-value">${m.totalRequests}</div>
+            <div class="kpi-sub">All created design briefs</div>
           </div>
 
-          <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 1.25rem; box-shadow: 0 1px 3px rgba(0,0,0,0.03);">
-            <div style="font-size: 0.8rem; font-weight: 700; color: #64748b; text-transform: uppercase;">Active Workload Pipeline</div>
-            <div style="font-size: 2rem; font-weight: 900; color: #7c3aed; margin: 0.35rem 0;">${m.activeRequests}</div>
-            <div style="font-size: 0.78rem; color: #64748b;">In progress, review, or queued</div>
+          <div class="fin-kpi-card purple design-report-clickable" data-route="/design/tickets?status=active" style="cursor: pointer;" title="Click to filter active workload tickets">
+            <div class="kpi-label">Active Workload Pipeline</div>
+            <div class="kpi-value">${m.activeRequests}</div>
+            <div class="kpi-sub">In progress, review, or queued</div>
           </div>
         </div>
 
@@ -184,7 +243,7 @@ export async function DesignReports(route, router) {
                 const label = type.replace('_', ' ').replace(/\b\w/g, c => c.toUpperCase());
                 const pct = maxTurnaround > 0 ? Math.min(100, Math.round((days / maxTurnaround) * 100)) : 10;
                 return `
-                  <div>
+                  <div class="design-report-clickable" data-route="/design/tickets?work_type=${encodeURIComponent(type)}" style="cursor: pointer; padding: 4px 6px; border-radius: 8px; transition: background 0.15s;" title="Click to filter ${label} tickets">
                     <div style="display: flex; justify-content: space-between; font-size: 0.82rem; font-weight: 600; color: #334155; margin-bottom: 4px;">
                       <span>${label}</span>
                       <span style="font-weight: 800; color: #0f172a;">${days} Days</span>
@@ -209,7 +268,7 @@ export async function DesignReports(route, router) {
               ` : Object.entries(byDiv).map(([divName, count]) => {
                 const pct = maxDivCount > 0 ? Math.min(100, Math.round((count / maxDivCount) * 100)) : 10;
                 return `
-                  <div>
+                  <div class="design-report-clickable" data-route="/design/tickets?division=${encodeURIComponent(divName)}" style="cursor: pointer; padding: 4px 6px; border-radius: 8px; transition: background 0.15s;" title="Click to filter ${divName} requests">
                     <div style="display: flex; justify-content: space-between; font-size: 0.82rem; font-weight: 600; color: #334155; margin-bottom: 4px;">
                       <span style="text-transform: capitalize;">${divName}</span>
                       <span style="font-weight: 800; color: #0f172a;">${count} Requests</span>
@@ -288,6 +347,65 @@ export async function DesignReports(route, router) {
             ${renderPagination(totalRequesters, currentPage, itemsPerPage)}
           </div>
         </div>
+
+        <!-- Project-Wise Summary & Breakdown -->
+        <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 1.5rem; box-shadow: 0 1px 3px rgba(0,0,0,0.03);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 1rem;">
+            <div>
+              <h3 style="margin: 0; font-size: 1.05rem; font-weight: 700; color: #0f172a;">Project-Wise Design Requests &amp; Effort</h3>
+              <p style="margin: 2px 0 0 0; font-size: 0.8rem; color: #64748b;">
+                Actual database counts and cumulative hours across ERP projects, external software projects, and general creative work.
+              </p>
+            </div>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap; font-size: 0.78rem;">
+              <span class="fin-badge neutral">Total: <strong>${projSummary.totalRequests}</strong></span>
+              <span class="fin-badge success">Completed: <strong>${projSummary.completedRequests}</strong></span>
+              <span class="fin-badge warning">Pending: <strong>${projSummary.pendingRequests}</strong></span>
+              <span class="fin-badge blue">Est: <strong>${projSummary.estimatedHours}h</strong></span>
+              <span class="fin-badge blue">Logged: <strong>${projSummary.actualLoggedHours}h</strong></span>
+            </div>
+          </div>
+
+          <table class="fin-table">
+            <thead>
+              <tr>
+                <th>Project / Category</th>
+                <th>Type</th>
+                <th>Total Requests</th>
+                <th>Completed</th>
+                <th>Pending</th>
+                <th>Estimated Hours</th>
+                <th>Actual Logged Hours</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${byProject.length === 0 ? `
+                <tr><td colspan="7" style="text-align: center; color: #94a3b8; padding: 2rem;">No project metrics match the selected filters.</td></tr>
+              ` : byProject.map(p => `
+                <tr>
+                  <td>
+                    ${p.project_relation_type === 'erp' && p.project_id && p.can_view_project ? `
+                      <a href="/projects/${p.project_id}" style="font-weight: 700; color: #0284c7; text-decoration: none;">📁 ${p.label} ↗</a>
+                    ` : `
+                      <strong style="color: #0f172a;">${p.project_relation_type === 'erp' ? '📁 ' : p.project_relation_type === 'external' ? '🌐 ' : p.project_relation_type === 'general' ? '✨ ' : ''}${p.label}</strong>
+                    `}
+                    ${p.client_name ? `<div style="font-size: 0.74rem; color: #64748b;">${p.client_name}</div>` : ''}
+                  </td>
+                  <td>
+                    <span class="fin-badge ${p.project_relation_type === 'erp' ? 'blue' : p.project_relation_type === 'external' ? 'warning' : 'neutral'}" style="text-transform: capitalize;">
+                      ${p.project_relation_type === 'erp' ? 'ERP Project' : p.project_relation_type === 'external' ? 'External' : p.project_relation_type === 'general' ? 'General Work' : 'Not Linked'}
+                    </span>
+                  </td>
+                  <td><strong>${p.total_requests}</strong></td>
+                  <td><span style="color: #059669; font-weight: 700;">${p.completed_requests}</span></td>
+                  <td><span style="color: #d97706; font-weight: 700;">${p.pending_requests}</span></td>
+                  <td>${p.estimated_hours} hrs</td>
+                  <td><strong>${p.actual_logged_hours} hrs</strong></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
       </div>
     `;
 
@@ -319,6 +437,33 @@ export async function DesignReports(route, router) {
     refreshBtn?.addEventListener('click', () => {
       loadData();
       toast('Reports data refreshed');
+    });
+
+    container.querySelector('#report-filter-project')?.addEventListener('change', (e) => {
+      projectFilter = e.target.value;
+      currentPage = 1;
+      loadData();
+    });
+    container.querySelector('#report-filter-work-type')?.addEventListener('change', (e) => {
+      workTypeFilter = e.target.value;
+      currentPage = 1;
+      loadData();
+    });
+    container.querySelector('#report-filter-status')?.addEventListener('change', (e) => {
+      statusFilter = e.target.value;
+      currentPage = 1;
+      loadData();
+    });
+
+    container.querySelectorAll('.design-report-clickable').forEach(el => {
+      el.addEventListener('click', () => {
+        const target = el.dataset.route;
+        if (target && router && typeof router.push === 'function') {
+          router.push(target);
+        } else if (target) {
+          window.location.href = target;
+        }
+      });
     });
   }
 

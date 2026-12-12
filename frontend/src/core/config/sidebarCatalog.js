@@ -67,6 +67,7 @@ const WORKSPACE_DEFINITIONS = [
     items: [
       { title: 'User & Role Admin', path: '/admin', icon: ICONS.users, anyPerms: ['system.admin', 'admin.manage_users', 'admin.manage_permissions'] },
       { title: 'All Projects (Admin)', path: '/admin/projects', icon: ICONS.projects, anyPerms: ['view-projects', 'project.view_global', 'project.view_assigned'] },
+      { title: 'Admin Notifications', path: '/admin/notifications', icon: ICONS.notifications, anyPerms: ['system.admin', 'admin.manage_users', 'admin.manage_permissions'] },
     ],
   },
   {
@@ -120,6 +121,7 @@ const WORKSPACE_DEFINITIONS = [
       { title: 'Verify Task', path: '/faculty/verify-tasks', icon: ICONS.check, perm: 'view-faculty' },
       { title: 'Faculty Meetings', path: '/faculty/meetings', icon: ICONS.meetings, perm: 'view-communication' },
       { title: 'Faculty Reports', path: '/faculty/reports', icon: ICONS.reports, perm: 'view-faculty' },
+      { title: 'Faculty Notifications', path: '/faculty/notifications', icon: ICONS.notifications, perm: 'view-faculty' },
     ],
   },
   {
@@ -144,6 +146,7 @@ const WORKSPACE_DEFINITIONS = [
       { title: 'Invoices & Bills', path: '/finance/invoices', icon: ICONS.reports },
       { title: 'Operational Costs', path: '/finance/operational-costs', icon: ICONS.cost },
       { title: 'Financial Reports', path: '/finance/reports', icon: ICONS.certificates },
+      { title: 'Finance Notifications', path: '/finance/notifications', icon: ICONS.notifications },
     ],
   },
   {
@@ -162,6 +165,7 @@ const WORKSPACE_DEFINITIONS = [
       { title: 'Student Meetings', path: '/student/meetings', icon: ICONS.meetings, perm: 'view-communication' },
       { title: 'Student GitHub', path: '/student/github', icon: ICONS.github, perm: 'view-github' },
       { title: 'Student Chat', path: '/student/chat', icon: ICONS.chat, perm: 'view-communication' },
+      { title: 'Student Notifications', path: '/student/notifications', icon: ICONS.notifications, perm: 'view-student' },
     ],
   },
   {
@@ -175,6 +179,7 @@ const WORKSPACE_DEFINITIONS = [
       { title: 'Student Track Roster', path: '/director/students', icon: ICONS.users, anyPerms: ['view-dashboard', 'view-student'] },
       { title: 'Client Requirements', path: '/director/clients', icon: ICONS.reports, anyPerms: ['project.client_requirements.view', 'project.client_requirements.create'] },
       { title: 'Finance Summary', path: '/director/finance', icon: ICONS.finance, anyPerms: ['view-finance', 'view-finance-readonly'] },
+      { title: 'Director Notifications', path: '/director/notifications', icon: ICONS.notifications, anyPerms: ['view-audit-notifications', 'view-dashboard'] },
       { title: 'System Audit Log', path: '/director/audit', icon: ICONS.audit, perm: 'view-audit-notifications' },
     ],
   },

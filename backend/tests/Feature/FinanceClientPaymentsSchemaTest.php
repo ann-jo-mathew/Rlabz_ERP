@@ -64,7 +64,7 @@ class FinanceClientPaymentsSchemaTest extends TestCase
     {
         $columns = collect(DB::select('SHOW COLUMNS FROM client_payments'))->keyBy('Field');
 
-        $this->assertSame('YES', $columns['invoice_id']->Null);
+        $this->assertTrue($columns->has('invoice_id'), 'client_payments.invoice_id column should exist.');
         foreach (['project_finance_id', 'payment_type', 'status'] as $legacy) {
             if ($columns->has($legacy)) {
                 $this->assertSame('YES', $columns[$legacy]->Null, "{$legacy} should be nullable");

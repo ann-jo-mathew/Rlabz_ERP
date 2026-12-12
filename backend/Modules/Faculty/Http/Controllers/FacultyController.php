@@ -12,48 +12,32 @@ use Illuminate\Support\Facades\Validator;
 
 class FacultyController extends Controller
 {
+    public function __construct()
+    {
+        $this->middleware(function (Request $request, \Closure $next) {
+            $authUser = $request->auth_user ?? $request->get('auth_user');
+            if (!$authUser || empty($authUser['sub'])) {
+                return response()->json(['error' => 'Unauthorized'], 401);
+            }
+            if (($authUser['role'] ?? null) !== 'faculty') {
+                return response()->json(['error' => 'Forbidden: Faculty role required.'], 403);
+            }
+            return $next($request);
+        });
+    }
+
     /**
-     * Resolve the faculty user ID from JWT token or request context.
+     * Resolve the faculty user ID strictly from the verified JWT user.
      */
-    private function getFacultyId(?Request $request = null)
+    private function getFacultyId(?Request $request = null): int
     {
         $request = $request ?: request();
-        // 1. Check if auth.jwt middleware merged auth_user
-        $authUser = $request ? $request->get('auth_user') : null;
-        if ($authUser && isset($authUser['sub'])) {
-            return $authUser['sub'];
+        $authUser = $request ? ($request->auth_user ?? $request->get('auth_user')) : null;
+        if ($authUser && isset($authUser['sub']) && ($authUser['role'] ?? null) === 'faculty') {
+            return (int) $authUser['sub'];
         }
 
-        // 2. Try parsing Bearer token or query param token
-        $token = $request->bearerToken() ?: $request->query('token');
-        if ($token) {
-            $parts = explode('.', $token);
-            if (count($parts) === 3) {
-                $payload = json_decode(base64_decode(str_replace(['-', '_'], ['+', '/'], $parts[1])), true);
-                if (isset($payload['sub'])) {
-                    return $payload['sub'];
-                }
-            }
-            if (str_contains($token, '|')) {
-                [$tokenId, $tokenPlain] = explode('|', $token, 2);
-                $pat = DB::table('personal_access_tokens')->where('id', $tokenId)->first();
-                if ($pat && $pat->tokenable_id) {
-                    return (int) $pat->tokenable_id;
-                }
-            }
-        }
-
-        // 3. Check query parameter or header
-        if ($request->filled('user_id')) {
-            return (int) $request->input('user_id');
-        }
-        if ($request->filled('email')) {
-            $id = DB::table('users')->where('email', $request->input('email'))->value('id');
-            if ($id) return $id;
-        }
-
-        // 4. Default fallback to first faculty user in users table
-        return DB::table('users')->where('role', 'faculty')->value('id') ?? 4;
+        abort(403, 'Forbidden: Faculty role required.');
     }
 
     private function getWorkLogRatingColumnExpression(): mixed
@@ -1853,13 +1837,13 @@ class FacultyController extends Controller
             // If task is rework, mark module as rework if it was completed
             $mod = DB::table('modules')->where('id', $task->module_id)->first();
             if ($mod && $mod->status === 'completed') {
-                DB::table('modules')->where('id', $task->module_id)->update(['status' => 'rework', 'updated_at' => $now]);
+                DB::table('modules')->where('id', $task->module_id)->update(['status' => 'in_progress', 'updated_at' => $now]);
             }
         }
 
         // Send notification to the assigned student
         if ($task->assigned_to) {
-            $statusLabel = $dbStatus === 'approved' ? 'VERIFIED' : ($dbStatus === 'rejected' ? 'REVISIONS REQUESTED' : 'PENDING');
+            $statusLabel = $newStatus === 'completed' ? 'VERIFIED' : ($newStatus === 'rework' ? 'REVISIONS REQUESTED' : 'PENDING');
             DB::table('notifications')->insert([
                 'user_id' => $task->assigned_to,
                 'type' => 'task_review',

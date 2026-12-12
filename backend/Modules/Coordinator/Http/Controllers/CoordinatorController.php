@@ -29,44 +29,45 @@ class CoordinatorController extends Controller
     protected function currentUserId(?Request $request = null): ?int
     {
         $request = $request ?: request();
-        if (!$request) return null;
-
-        if (isset($request->auth_user['sub'])) {
-            return (int) $request->auth_user['sub'];
+        if (!$request) {
+            return null;
         }
 
-        $token = $request->bearerToken() ?: $request->query('token');
-        if ($token) {
-            $parts = explode('.', $token);
-            if (count($parts) === 3) {
-                $payload = json_decode(base64_decode(str_replace(['-', '_'], ['+', '/'], $parts[1])), true);
-                if (isset($payload['sub'])) {
-                    return (int) $payload['sub'];
-                }
-            }
-        }
-
-        if ($request->filled('user_id')) {
-            return (int) $request->input('user_id');
-        }
-
-        return DB::table('users')->where('role', 'coordinator')->value('id');
+        $sub = $request->auth_user['sub'] ?? null;
+        return ($sub !== null && (int) $sub > 0) ? (int) $sub : null;
     }
 
     protected function isAuthorized(Request $request, array $requiredPermissions = ['view-coordinator']): bool
     {
-        $role = $request->auth_user['role'] ?? null;
-        if ($role === 'coordinator') {
+        $authUser = $request->auth_user ?? null;
+        if (!$authUser) {
+            return false;
+        }
+
+        $role = strtolower((string) ($authUser['role'] ?? ''));
+        if (!in_array($role, ['coordinator', 'admin'], true)) {
+            return false;
+        }
+
+        $permissionsConfigured = array_key_exists('permissions_configured', $authUser)
+            ? (bool) $authUser['permissions_configured']
+            : (array_key_exists('permissions', $authUser) && $authUser['permissions'] !== null);
+
+        if (!$permissionsConfigured) {
             return true;
         }
 
-        $permissions = $request->auth_user['permissions'] ?? [];
+        $permissions = $authUser['permissions'] ?? [];
         if (!is_array($permissions)) {
             return false;
         }
 
+        if (in_array('system.admin', $permissions, true)) {
+            return true;
+        }
+
         foreach ($requiredPermissions as $permission) {
-            if (in_array($permission, $permissions, true)) {
+            if ($permission !== '' && in_array($permission, $permissions, true)) {
                 return true;
             }
         }
@@ -170,7 +171,7 @@ class CoordinatorController extends Controller
 
     public function store(Request $request)
     {
-        if (!$this->isAuthorized($request, ['view-coordinator', 'view-projects'])) {
+        if (!$this->isAuthorized($request, ['project.create', 'view-coordinator'])) {
             return response()->json(['error' => 'Forbidden'], 403);
         }
 
@@ -213,7 +214,7 @@ class CoordinatorController extends Controller
 
     public function assignStudent(Request $request, Project $project)
     {
-        if (!$this->isAuthorized($request, ['view-coordinator', 'view-projects'])) {
+        if (!$this->isAuthorized($request, ['project.assign_students', 'view-coordinator'])) {
             return response()->json(['error' => 'Forbidden'], 403);
         }
 
@@ -353,7 +354,7 @@ class CoordinatorController extends Controller
 
     public function removeStudent(Request $request, Project $project, $studentId)
     {
-        if (!$this->isAuthorized($request, ['view-coordinator', 'view-projects'])) {
+        if (!$this->isAuthorized($request, ['project.assign_students', 'view-coordinator'])) {
             return response()->json(['error' => 'Forbidden'], 403);
         }
 
@@ -397,7 +398,7 @@ class CoordinatorController extends Controller
 
     public function storeRequirement(Request $request, Project $project)
     {
-        if (!$this->isAuthorized($request, ['view-coordinator', 'view-projects'])) {
+        if (!$this->isAuthorized($request, ['project.client_requirements.create', 'view-coordinator'])) {
             return response()->json(['error' => 'Forbidden'], 403);
         }
 
@@ -449,7 +450,7 @@ class CoordinatorController extends Controller
 
     public function storeRequirementChange(Request $request, Project $project)
     {
-        if (!$this->isAuthorized($request, ['view-coordinator', 'view-projects'])) {
+        if (!$this->isAuthorized($request, ['project.client_requirements.create', 'view-coordinator'])) {
             return response()->json(['error' => 'Forbidden'], 403);
         }
 
@@ -470,17 +471,34 @@ class CoordinatorController extends Controller
             return response()->json(['error' => 'Selected requirement does not belong to this project'], 422);
         }
 
-        $userId = $this->currentUserId($request) ?? $request->user()?->id;
+        $userId = $this->currentUserId($request);
         if (!$userId) {
-            return response()->json(['error' => 'Unable to identify current user'], 400);
+            return response()->json(['error' => 'Unable to identify current user'], 401);
         }
 
-        $change = RequirementChange::create([
+        $now = now();
+        $attributes = [
             'client_requirement_id' => $requirement->id,
+            'previous_description' => $requirement->description,
+            'new_description' => $validated['new_description'] ?? null,
+            'change_description' => $validated['change_description'],
+            'reason' => $validated['reason'] ?? null,
+            'previous_document_path' => $requirement->document_path ?? null,
+            'new_document_path' => $validated['new_document_path'] ?? null,
+            'requested_by' => $userId,
+            'status' => 'pending',
+            'approved_by' => null,
+            'approved_at' => null,
+            'changed_on' => $validated['changed_on'] ?? $now,
             'previous_value' => json_encode($requirement),
             'updated_value' => json_encode($validated),
             'changed_by' => $userId,
-        ]);
+        ];
+        if (Schema::hasColumn('requirement_changes', 'project_id')) {
+            $attributes['project_id'] = (int) $requirement->project_id;
+        }
+
+        $change = RequirementChange::create($attributes);
 
         return response()->json([
             'message' => 'Requirement change recorded successfully',
@@ -490,9 +508,8 @@ class CoordinatorController extends Controller
 
     public function start(Request $request, Project $project)
     {
-        // Starting a project is a coordinator action. 'view-projects' is deliberately not
-        // accepted here (unlike read endpoints) because students also hold that permission.
-        if (!$this->isAuthorized($request, ['view-coordinator'])) {
+        // Starting a project is a coordinator write action.
+        if (!$this->isAuthorized($request, ['project.create', 'view-coordinator'])) {
             return response()->json(['error' => 'Forbidden'], 403);
         }
 
@@ -524,7 +541,7 @@ class CoordinatorController extends Controller
 
     public function close(Request $request, Project $project)
     {
-        if (!$this->isAuthorized($request, ['view-coordinator', 'view-projects'])) {
+        if (!$this->isAuthorized($request, ['project.close', 'view-coordinator'])) {
             return response()->json(['error' => 'Forbidden'], 403);
         }
 
@@ -645,7 +662,7 @@ class CoordinatorController extends Controller
      */
     public function storeStudent(Request $request)
     {
-        if (!$this->isAuthorized($request, ['view-coordinator', 'view-student'])) {
+        if (!$this->isAuthorized($request, ['view-coordinator', 'admin.manage_users'])) {
             return response()->json(['error' => 'Forbidden'], 403);
         }
 
@@ -744,7 +761,7 @@ class CoordinatorController extends Controller
 
     public function storeMeeting(Request $request)
     {
-        if (!$this->isAuthorized($request, ['view-coordinator', 'view-communication'])) {
+        if (!$this->isAuthorized($request, ['view-coordinator'])) {
             return response()->json(['error' => 'Forbidden'], 403);
         }
 
@@ -853,7 +870,7 @@ class CoordinatorController extends Controller
      */
     public function updateMeetingStatus($id, Request $request)
     {
-        if (!$this->isAuthorized($request, ['view-coordinator', 'view-communication'])) {
+        if (!$this->isAuthorized($request, ['view-coordinator'])) {
             return response()->json(['error' => 'Forbidden'], 403);
         }
 
@@ -1189,6 +1206,10 @@ class CoordinatorController extends Controller
      */
     public function getNotifications(Request $request)
     {
+        if (!$this->isAuthorized($request, ['view-coordinator'])) {
+            return response()->json(['error' => 'Forbidden'], 403);
+        }
+
         $userId = $this->currentUserId($request);
         if (!$userId) {
             return response()->json(['error' => 'Unauthorized'], 401);
@@ -1233,7 +1254,20 @@ class CoordinatorController extends Controller
      */
     public function markNotificationRead($id, Request $request)
     {
+        if (!$this->isAuthorized($request, ['view-coordinator'])) {
+            return response()->json(['error' => 'Forbidden'], 403);
+        }
+
         $userId = $this->currentUserId($request);
+        if (!$userId) {
+            return response()->json(['error' => 'Unauthorized'], 401);
+        }
+
+        $existing = DB::table('notifications')->where('id', $id)->first();
+        if ($existing && (int) $existing->user_id !== (int) $userId) {
+            return response()->json(['error' => 'Forbidden'], 403);
+        }
+
         DB::table('notifications')
             ->where('id', $id)
             ->where('user_id', $userId)
@@ -1250,7 +1284,14 @@ class CoordinatorController extends Controller
      */
     public function markAllNotificationsRead(Request $request)
     {
+        if (!$this->isAuthorized($request, ['view-coordinator'])) {
+            return response()->json(['error' => 'Forbidden'], 403);
+        }
+
         $userId = $this->currentUserId($request);
+        if (!$userId) {
+            return response()->json(['error' => 'Unauthorized'], 401);
+        }
         DB::table('notifications')
             ->where('user_id', $userId)
             ->update([
@@ -1271,6 +1312,10 @@ class CoordinatorController extends Controller
      */
     public function getProfile(Request $request)
     {
+        if (!$this->isAuthorized($request, ['view-coordinator'])) {
+            return response()->json(['error' => 'Forbidden'], 403);
+        }
+
         $userId = $this->currentUserId($request);
         if (!$userId) {
             return response()->json(['error' => 'Unauthorized'], 401);
@@ -1302,6 +1347,10 @@ class CoordinatorController extends Controller
      */
     public function updateProfile(Request $request)
     {
+        if (!$this->isAuthorized($request, ['view-coordinator'])) {
+            return response()->json(['error' => 'Forbidden'], 403);
+        }
+
         $userId = $this->currentUserId($request);
         if (!$userId) {
             return response()->json(['error' => 'Unauthorized'], 401);
@@ -1354,6 +1403,10 @@ class CoordinatorController extends Controller
      */
     public function changePassword(Request $request)
     {
+        if (!$this->isAuthorized($request, ['view-coordinator'])) {
+            return response()->json(['error' => 'Forbidden'], 403);
+        }
+
         $userId = $this->currentUserId($request);
         if (!$userId) {
             return response()->json(['error' => 'Unauthorized'], 401);

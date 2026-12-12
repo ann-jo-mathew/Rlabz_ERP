@@ -17,7 +17,7 @@ class JwtMiddleware
      */
     public function handle(Request $request, Closure $next)
     {
-        $token = $request->bearerToken() ?: $request->query('token');
+        $token = $request->bearerToken();
         if (!$token) {
             return response()->json(['status' => 'Authorization Token not found'], 401);
         }
@@ -46,12 +46,24 @@ class JwtMiddleware
                             return response()->json(['status' => 'Account is suspended', 'error' => 'Account is suspended. Please contact administrator.'], 403);
                         }
 
-                        // Ensure changes to permissions, role, and status take effect immediately
+                        // Ensure changes to permissions, role, and status take effect immediately.
+                        // Distinguish NULL (unconfigured -> role defaults) from explicit [] (revoked).
                         $payload['role'] = $freshUser->role ?? ($payload['role'] ?? null);
                         $payload['status'] = $freshUser->status ?? 'active';
-                        $payload['permissions'] = is_string($freshUser->permissions)
-                            ? (json_decode($freshUser->permissions, true) ?: [])
-                            : (is_array($freshUser->permissions) ? $freshUser->permissions : []);
+                        if ($freshUser->permissions === null) {
+                            $payload['permissions_configured'] = false;
+                            $payload['permissions'] = [];
+                        } else {
+                            $payload['permissions_configured'] = true;
+                            if (is_string($freshUser->permissions)) {
+                                $decoded = json_decode($freshUser->permissions, true);
+                                $payload['permissions'] = is_array($decoded) ? $decoded : [];
+                            } elseif (is_array($freshUser->permissions)) {
+                                $payload['permissions'] = $freshUser->permissions;
+                            } else {
+                                $payload['permissions'] = [];
+                            }
+                        }
                     }
 
                     $request->merge([

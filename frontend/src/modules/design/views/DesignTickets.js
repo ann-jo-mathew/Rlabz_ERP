@@ -1,6 +1,6 @@
 import { API_BASE } from '@/core/config/api.js';
 import { updateDesignSidebar } from '../layouts/DesignLayout.js';
-import { openTicketStudioModal, getStatusBadge, getPriorityBadge, getBallBadge } from '../utils/ticketModal.js';
+import { openTicketStudioModal, getStatusBadge, getPriorityBadge, getBallBadge, renderProjectBadge } from '../utils/ticketModal.js';
 import { renderPagination, setupPaginationListeners } from '../utils/pagination.js';
 import '../design.css';
 
@@ -15,12 +15,16 @@ export async function DesignTickets(route, router) {
 
   let ticketsList = [];
   let availableProjects = [];
+  let designerOptions = [];
 
-  let filterStatus = 'all';
-  let filterWorkType = 'all';
-  let filterPriority = 'all';
-  let filterProject = 'all';
-  let searchQuery = '';
+  const urlParams = new URLSearchParams(window.location.search);
+  let filterStatus = urlParams.get('status') || 'all';
+  let filterWorkType = urlParams.get('work_type') || 'all';
+  let filterPriority = urlParams.get('priority') || 'all';
+  let filterProject = urlParams.get('project') || 'all';
+  let filterDivision = urlParams.get('division') || 'all';
+  let filterAssigned = urlParams.get('assigned') || 'all';
+  let searchQuery = urlParams.get('search') || '';
   let currentPage = 1;
   const itemsPerPage = 10;
 
@@ -34,13 +38,25 @@ export async function DesignTickets(route, router) {
 
   async function loadData() {
     try {
-      const [tickRes, brandRes] = await Promise.all([
+      const [tickRes, brandRes, usersRes] = await Promise.all([
         fetch(`${API_BASE}/design/tickets`, { headers }).then(r => r.ok ? r.json() : null),
-        fetch(`${API_BASE}/design/brand-kit`, { headers }).then(r => r.ok ? r.json() : null)
+        fetch(`${API_BASE}/design/brand-kit`, { headers }).then(r => r.ok ? r.json() : null),
+        fetch(`${API_BASE}/design/users`, { headers }).then(r => r.ok ? r.json() : null)
       ]);
 
       if (tickRes && tickRes.status === 'success') ticketsList = tickRes.data || [];
       if (brandRes && brandRes.status === 'success') availableProjects = brandRes.availableProjects || [];
+      if (usersRes && usersRes.status === 'success' && Array.isArray(usersRes.data)) {
+        designerOptions = usersRes.data;
+      } else {
+        const seen = new Map();
+        ticketsList.forEach(t => {
+          if (t.assigned_to && t.assigned_to_name && !seen.has(String(t.assigned_to))) {
+            seen.set(String(t.assigned_to), { id: t.assigned_to, name: t.assigned_to_name });
+          }
+        });
+        designerOptions = Array.from(seen.values());
+      }
     } catch (e) {
       console.error('Error loading tickets:', e);
     }
@@ -49,17 +65,39 @@ export async function DesignTickets(route, router) {
 
   function render() {
     let filtered = ticketsList.filter(t => {
-      if (filterStatus !== 'all' && t.status !== filterStatus) return false;
+      if (filterStatus === 'active') {
+        if (['Closed', 'Cancelled'].includes(t.status)) return false;
+      } else if (filterStatus === 'overdue') {
+        const isClosed = ['Closed', 'Cancelled', 'Approved'].includes(t.status);
+        const reqDate = t.required_by ? new Date(t.required_by) : null;
+        if (isClosed || !reqDate || reqDate >= new Date()) return false;
+      } else if (filterStatus !== 'all' && t.status !== filterStatus) {
+        return false;
+      }
       if (filterWorkType !== 'all' && t.work_type !== filterWorkType) return false;
       if (filterPriority !== 'all' && t.priority !== filterPriority) return false;
-      if (filterProject !== 'all' && t.project_id != filterProject) return false;
+      if (filterProject !== 'all') {
+        if (['external', 'general', 'none'].includes(filterProject)) {
+          if ((t.project_relation_type || 'none') !== filterProject) return false;
+        } else if (t.project_id != filterProject) {
+          return false;
+        }
+      }
+      if (filterDivision !== 'all' && (t.requesting_division || '').toLowerCase() !== filterDivision.toLowerCase()) return false;
+      if (filterAssigned === 'unassigned') {
+        if (t.assigned_to || t.assigned_to_name) return false;
+      } else if (filterAssigned !== 'all' && String(t.assigned_to || '') !== String(filterAssigned)) {
+        return false;
+      }
       if (searchQuery) {
         const q = searchQuery.toLowerCase();
         return (
-          t.ticket_number.toLowerCase().includes(q) ||
-          t.title.toLowerCase().includes(q) ||
-          t.requesting_division.toLowerCase().includes(q) ||
+          (t.ticket_number || '').toLowerCase().includes(q) ||
+          (t.title || '').toLowerCase().includes(q) ||
+          (t.requesting_division || '').toLowerCase().includes(q) ||
           (t.project_title && t.project_title.toLowerCase().includes(q)) ||
+          (t.external_project_name && t.external_project_name.toLowerCase().includes(q)) ||
+          (t.project_relation_notes && t.project_relation_notes.toLowerCase().includes(q)) ||
           (t.assigned_to_name && t.assigned_to_name.toLowerCase().includes(q))
         );
       }
@@ -95,6 +133,9 @@ export async function DesignTickets(route, router) {
             <div class="fin-select-wrap">
               <select id="filter-project-select" class="fin-input" style="width: 100%;">
                 <option value="all" ${filterProject === 'all' ? 'selected' : ''}>All Projects</option>
+                <option value="external" ${filterProject === 'external' ? 'selected' : ''}>External Software Projects</option>
+                <option value="general" ${filterProject === 'general' ? 'selected' : ''}>General Creative Work</option>
+                <option value="none" ${filterProject === 'none' ? 'selected' : ''}>Not Project Linked</option>
                 ${availableProjects.map(p => `<option value="${p.id}" ${filterProject == p.id ? 'selected' : ''}>${p.title}</option>`).join('')}
               </select>
             </div>
@@ -105,6 +146,8 @@ export async function DesignTickets(route, router) {
             <div class="fin-select-wrap">
               <select id="filter-status-select" class="fin-input" style="width: 100%;">
                 <option value="all" ${filterStatus === 'all' ? 'selected' : ''}>All States (10)</option>
+                <option value="active" ${filterStatus === 'active' ? 'selected' : ''}>Active (Open)</option>
+                <option value="overdue" ${filterStatus === 'overdue' ? 'selected' : ''}>Overdue Requests</option>
                 <option value="New" ${filterStatus === 'New' ? 'selected' : ''}>New</option>
                 <option value="Assigned" ${filterStatus === 'Assigned' ? 'selected' : ''}>Assigned</option>
                 <option value="In Progress" ${filterStatus === 'In Progress' ? 'selected' : ''}>In Progress</option>
@@ -144,6 +187,24 @@ export async function DesignTickets(route, router) {
               </select>
             </div>
           </div>
+
+          <div class="fin-filter-group" style="flex: 1; min-width: 140px; max-width: 190px;">
+            <label style="display: block; font-size: 0.74rem; font-weight: 700; color: var(--text-muted, #64748b); text-transform: uppercase; margin-bottom: 4px;">Assigned To</label>
+            <div class="fin-select-wrap">
+              <select id="filter-assigned-select" class="fin-input" style="width: 100%;">
+                <option value="all" ${filterAssigned === 'all' ? 'selected' : ''}>All Designers</option>
+                <option value="unassigned" ${filterAssigned === 'unassigned' ? 'selected' : ''}>Unassigned Only</option>
+                ${designerOptions.map(d => `<option value="${d.id}" ${String(filterAssigned) === String(d.id) ? 'selected' : ''}>${d.name}${d.system_role === 'student' ? ' (Student)' : ''}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+          ${(filterDivision !== 'all' || filterAssigned !== 'all' || filterStatus !== 'all' || filterWorkType !== 'all' || filterPriority !== 'all' || filterProject !== 'all' || searchQuery) ? `
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+              ${filterDivision !== 'all' ? `<span class="fin-badge info">Division: ${filterDivision}</span>` : ''}
+              ${filterAssigned !== 'all' ? `<span class="fin-badge warning">${filterAssigned === 'unassigned' ? 'Queue: Unassigned' : `Designer: ${designerOptions.find(d => String(d.id) === String(filterAssigned))?.name || filterAssigned}`}</span>` : ''}
+              <button type="button" id="btn-clear-ticket-filters" class="fin-btn outline sm" style="padding: 6px 10px; font-size: 0.76rem;">Clear Filters</button>
+            </div>
+          ` : ''}
         </div>
 
         <!-- Data Table Wrapped in fin-table-wrap with No-Overflow -->
@@ -154,7 +215,7 @@ export async function DesignTickets(route, router) {
                 <th style="padding: 10px 14px; font-size: 0.74rem;">Ticket ID</th>
                 <th style="padding: 10px 14px; font-size: 0.74rem;">Work Type &amp; Title</th>
                 <th style="padding: 10px 14px; font-size: 0.74rem;">Division</th>
-                <th style="padding: 10px 14px; font-size: 0.74rem;">Ball Is With</th>
+                <th style="padding: 10px 14px; font-size: 0.74rem;">Next Action Owner</th>
                 <th style="padding: 10px 14px; font-size: 0.74rem;">Status</th>
                 <th style="padding: 10px 14px; font-size: 0.74rem;">Priority</th>
                 <th style="padding: 10px 14px; font-size: 0.74rem;">Assigned To</th>
@@ -180,7 +241,7 @@ export async function DesignTickets(route, router) {
                   <div style="font-weight: 700; color: #0f172a; margin-bottom: 2px;">${t.title}</div>
                   <div style="font-size: 0.74rem; color: #64748b; display: flex; align-items: center; flex-wrap: wrap; gap: 5px;">
                     <span>${workTypeLabels[t.work_type] || t.work_type}</span>
-                    ${t.project_title ? `<span class="asset-project-badge" style="font-size:0.68rem; padding:1px 5px;">📁 ${t.project_title}</span>` : ''}
+                    ${renderProjectBadge(t, { compact: true })}
                     ${t.brand_kit_name ? `<span class="asset-brand-badge" style="font-size:0.68rem; padding:1px 5px;">🎨 ${t.brand_kit_name}</span>` : ''}
                   </div>
                 </td>
@@ -253,6 +314,24 @@ export async function DesignTickets(route, router) {
 
     const prioritySel = container.querySelector('#filter-priority-select');
     if (prioritySel) prioritySel.addEventListener('change', (e) => { filterPriority = e.target.value; currentPage = 1; render(); });
+
+    const assignedSel = container.querySelector('#filter-assigned-select');
+    if (assignedSel) assignedSel.addEventListener('change', (e) => { filterAssigned = e.target.value; currentPage = 1; render(); });
+
+    const clearBtn = container.querySelector('#btn-clear-ticket-filters');
+    if (clearBtn) {
+      clearBtn.addEventListener('click', () => {
+        filterStatus = 'all';
+        filterWorkType = 'all';
+        filterPriority = 'all';
+        filterProject = 'all';
+        filterDivision = 'all';
+        filterAssigned = 'all';
+        searchQuery = '';
+        currentPage = 1;
+        render();
+      });
+    }
 
     // Pagination
     setupPaginationListeners(container.querySelector('#tickets-pagination-container'), (page) => {

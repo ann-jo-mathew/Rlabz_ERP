@@ -13,6 +13,7 @@ class RequirementChange extends Model
 
     protected $fillable = [
         'client_requirement_id',
+        'project_id',
         'previous_value',
         'updated_value',
         'changed_by',

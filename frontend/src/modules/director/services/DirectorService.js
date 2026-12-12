@@ -250,53 +250,11 @@ export class DirectorService {
 
   // proposalId here MUST be the real numeric database id (proposal.raw_id from the
   // API response), not the display-formatted "PROP-014" string.
-  static async updateProposalStatusAsync(proposalId, status, notes = '', facultyId = null) {
-    try {
-      const headers = await getAuthHeadersAsync();
-      const response = await fetch(`${API_BASE}/proposals/${proposalId}/status`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ status, notes, faculty_id: facultyId })
-      });
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(body.error || body.message || 'Failed to update proposal status');
-      }
-      // Re-sync from the real database rather than fabricating a local project/proposal
-      // object — MySQL is the source of truth, never a locally-invented one.
-      // Sequential, not Promise.all: each fetch does its own loadState()/saveState()
-      // read-modify-write cycle against the same shared localStorage blob, so running
-      // them concurrently lets whichever finishes last silently discard the other's write.
-      await this.fetchProposalsRemote();
-      await this.fetchProjectsRemote();
-      await this.fetchFacultiesRemote();
-      return true;
-    } catch (e) {
-      console.error('Failed to update proposal status:', e);
-      throw e;
-    }
-  }
+  // Read-only Director service: proposal status writes are unsupported.
 
   // projectId here MUST be the real numeric database id (project.raw_id from the API
   // response), not the display-formatted "PROJ-014" string.
-  static async startProjectAsync(projectId) {
-    try {
-      const headers = await getAuthHeadersAsync();
-      const response = await fetch(`${API_BASE}/projects/${projectId}/start`, {
-        method: 'POST',
-        headers,
-      });
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(body.error || body.message || 'Failed to start project');
-      }
-      await this.fetchProjectsRemote();
-      return true;
-    } catch (e) {
-      console.error('Failed to start project:', e);
-      throw e;
-    }
-  }
+  // Read-only Director service: project start is unsupported.
 
   static async getOverviewAsync(forceFresh = false) {
     if (!forceFresh && cacheOverview) {
@@ -418,28 +376,7 @@ export class DirectorService {
 
   // projectId here MUST be the real numeric database id (project.raw_id from the API
   // response), not the display-formatted "PROJ-014" string.
-  static async assignFacultyAsync(projectId, facultyId) {
-    try {
-      const headers = await getAuthHeadersAsync();
-      const response = await fetch(`${API_BASE}/projects/${projectId}/assign-faculty`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ faculty_id: facultyId })
-      });
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(body.error || body.message || 'Failed to assign faculty');
-      }
-      // Re-sync from the real database instead of hand-mutating a local cached object.
-      // Sequential — see the comment in updateProposalStatusAsync above.
-      await this.fetchProjectsRemote();
-      await this.fetchFacultiesRemote();
-      return true;
-    } catch (e) {
-      console.error('Failed to assign faculty:', e);
-      throw e;
-    }
-  }
+  // Read-only Director service: faculty assignment is unsupported.
 
   static async getAuditLogsAsync() {
     const fresh = await this.fetchAuditLogsRemote();
