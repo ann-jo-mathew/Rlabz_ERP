@@ -2,6 +2,7 @@ import { renderStudentSidebar } from './StudentSidebar.js';
 import { useAuthStore } from '@/core/stores/auth.js';
 import { API_BASE } from '@/core/config/api.js';
 import { StudentSwal, showStudentSuccess, showStudentError } from '../studentAlerts.js';
+import { getStatusBadge, getPriorityBadge, getBallBadge, resolveMediaUrl, renderBrandAssetGalleryHtml, wireBrandAssetGallery, renderProjectBadge } from '@/modules/design/utils/ticketModal.js';
 import Swal from 'sweetalert2';
 import '@/modules/finance/finance.css';
 import '@/modules/design/design.css';
@@ -60,6 +61,7 @@ export async function StudentDesign(route, router) {
   let activeTicketDetail = null;
   let isLoadingDetail = false;
   let selectedVersionId = null;
+  let activeStudioTab = 'deliverables';
 
   async function apiReq(url, options = {}) {
     const res = await fetch(`${API_BASE}${url}`, {
@@ -113,6 +115,7 @@ export async function StudentDesign(route, router) {
   async function loadTicketDetail(id) {
     isLoadingDetail = true;
     selectedTicketId = id;
+    activeStudioTab = 'deliverables';
     render();
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
@@ -216,18 +219,6 @@ export async function StudentDesign(route, router) {
     `;
   }
 
-  // Helper: Resolve media URL cleanly without hardcoding localhost
-  function resolveMediaUrl(url) {
-    if (!url) return '';
-    const normalized = url.replace(/^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(\/storage\/.*)$/i, '$1');
-    if (normalized.startsWith('http://') || normalized.startsWith('https://') || normalized.startsWith('blob:')) return normalized;
-    if (normalized.startsWith('/storage/')) {
-      const origin = API_BASE.replace(/\/api\/?$/, '');
-      return `${origin}${normalized}`;
-    }
-    return normalized;
-  }
-
   // Helper: Render Brand Colors without [object Object]
   function renderBrandColors(palette) {
     if (!palette || !Array.isArray(palette) || palette.length === 0) {
@@ -286,42 +277,9 @@ export async function StudentDesign(route, router) {
     return String(rules);
   }
 
-  // Helper: Render Brand Logos without [object Object]
+  // Helper: Render Brand Logos via shared visual asset gallery
   function renderBrandLogos(logos) {
-    if (!logos || !Array.isArray(logos) || logos.length === 0) return '';
-    return `
-      <div style="margin-top: 10px; width: 100%; box-sizing: border-box;">
-        <label style="font-size: 0.76rem; font-weight: 700; color: #64748b; text-transform: uppercase; display: block; margin-bottom: 6px;">Official Logos &amp; Assets</label>
-        <div style="display: flex; flex-direction: column; gap: 6px; width: 100%; box-sizing: border-box;">
-          ${logos.map(logo => {
-            let title = 'Download Logo';
-            let url = '#';
-            let format = '';
-            if (typeof logo === 'string') {
-              url = resolveMediaUrl(logo);
-              title = logo.split('/').pop() || 'Logo Asset';
-            } else if (typeof logo === 'object' && logo !== null) {
-              title = logo.title || logo.name || 'Logo Asset';
-              url = resolveMediaUrl(logo.url);
-              format = logo.format ? ` (${logo.format})` : '';
-            }
-            if (!url || url === '#' || logo.is_available === false) {
-              return `
-                <div style="font-size: 0.72rem; background: #f1f5f9; color: #475569; padding: 6px 10px; border-radius: 6px; border: 1px solid #e2e8f0; line-height: 1.35; word-break: break-word; overflow-wrap: anywhere; width: 100%; max-width: 100%; box-sizing: border-box;">
-                  ⏳ <strong>${title}${format}</strong><span style="color: #64748b; font-size: 0.7rem; display: block; margin-top: 2px;">${logo.note || 'Available Soon'}</span>
-                </div>
-              `;
-            }
-            return `
-              <a href="${url}" target="_blank" download class="fin-btn outline sm" style="font-size: 0.73rem; padding: 6px 10px; text-decoration: none; display: flex; align-items: flex-start; gap: 6px; width: 100%; max-width: 100%; box-sizing: border-box; white-space: normal !important; word-break: break-word; overflow-wrap: anywhere; text-align: left; line-height: 1.35; border-radius: 6px;">
-                <span style="flex-shrink: 0; font-size: 0.85rem; line-height: 1.2;">📥</span>
-                <span style="flex: 1; min-width: 0; word-break: break-word; overflow-wrap: anywhere; white-space: normal !important;">${title}${format}</span>
-              </a>
-            `;
-          }).join('')}
-        </div>
-      </div>
-    `;
+    return renderBrandAssetGalleryHtml(logos, { heading: 'Brand Logos & Assets' });
   }
 
   // State for upload file selection
@@ -352,6 +310,7 @@ export async function StudentDesign(route, router) {
     const versions = activeTicketDetail.versions || [];
     const comments = activeTicketDetail.comments || [];
     const history = activeTicketDetail.history || [];
+    const workLogs = activeTicketDetail.workLogs || [];
     const brandKit = activeTicketDetail.brand_kit || activeTicketDetail.brandKit || null;
 
     const currentVersion = selectedVersionId
@@ -361,6 +320,12 @@ export async function StudentDesign(route, router) {
     const versionComments = currentVersion
       ? comments.filter(c => c.version_id == currentVersion.id)
       : comments;
+
+    const rawEstHours = parseFloat(t.estimated_hours || 0);
+    const estHoursVal = rawEstHours.toFixed(1);
+    const loggedHoursVal = parseFloat(t.actual_hours_logged || 0).toFixed(1);
+    const loggedHoursTooltip = 'Actual Logged Hours = cumulative recorded work time on this deliverable (preserving historical baseline hours plus each logged time entry). Estimated Effort is the initial planned time budget.';
+    const attachmentsList = Array.isArray(t.attachments) ? t.attachments : [];
 
     // Badges
     const statusBadgeClass = {
@@ -374,12 +339,6 @@ export async function StudentDesign(route, router) {
       'Closed': 'fin-badge-neutral'
     }[t.status] || 'fin-badge-info';
 
-    const priorityBadgeClass = {
-      'urgent': 'fin-badge-danger',
-      'high': 'fin-badge-warning',
-      'normal': 'fin-badge-info'
-    }[t.priority] || 'fin-badge-neutral';
-
     const typeFields = t.type_specific_fields || {};
     const latestVersion = versions.length > 0 ? versions[0] : null;
     const isApproved = t.status === 'Approved';
@@ -391,9 +350,507 @@ export async function StudentDesign(route, router) {
     const latestRevComment = revComments.length > 0 ? revComments[revComments.length - 1] : null;
     const latestRevisionFeedback = latestRevComment ? latestRevComment.comment.replace('REVISION REQUESTED:', '').trim() : null;
 
+    const tabBtnStyle = (tabKey) => activeStudioTab === tabKey
+      ? 'background: #0f172a; color: #ffffff; border: 1px solid #0f172a;'
+      : 'background: #ffffff; color: #475569; border: 1px solid #e2e8f0;';
+
+    // TAB 1: Overview & Brief
+    const overviewBriefTabHtml = `
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 1.25rem; align-items: start;">
+        <!-- Request Overview -->
+        <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 1.25rem; box-shadow: 0 1px 3px rgba(0,0,0,0.03);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem; border-bottom: 1px solid #f1f5f9; padding-bottom: 0.5rem;">
+            <h4 style="margin: 0; font-size: 0.98rem; font-weight: 800; color: #0f172a;">Request Overview</h4>
+            ${getStatusBadge(t.status)}
+          </div>
+          <h3 style="margin: 0 0 0.85rem 0; font-size: 1.05rem; font-weight: 700; color: #1e293b;">${t.title}</h3>
+          <div style="display: flex; flex-direction: column; gap: 0.55rem; font-size: 0.84rem;">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <span style="color: #64748b;">Priority:</span>
+              ${getPriorityBadge(t.priority)}
+            </div>
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <span style="color: #64748b;">Next Action Owner:</span>
+              ${getBallBadge(t.ball_is_with || 'Designer')}
+            </div>
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <span style="color: #64748b;">Requester:</span>
+              <strong>${t.requester_name || 'Design Lead'} (${t.requesting_division || 'General'})</strong>
+            </div>
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+              <span style="color: #64748b;">Related Project:</span>
+              ${renderProjectBadge(t, { showClient: true, showNotes: true })}
+            </div>
+            <hr style="border: 0; border-top: 1px solid #f1f5f9; margin: 0.25rem 0;">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <span style="color: #64748b;">Requested Deadline:</span>
+              <strong>${t.required_by ? new Date(t.required_by).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Flexible'}</strong>
+            </div>
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <span style="color: #64748b;">Committed Delivery:</span>
+              <strong style="color: #0284c7;">${t.committed_delivery_date ? new Date(t.committed_delivery_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Pending Confirmation'}</strong>
+            </div>
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <span style="color: #64748b;">Estimated Effort:</span>
+              <strong>${rawEstHours > 0 ? `${estHoursVal} hrs` : '<span style="color: #94a3b8; font-weight: 600;">Not estimated yet</span>'}</strong>
+            </div>
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <span style="color: #64748b; display: inline-flex; align-items: center; gap: 5px;">
+                Actual Logged Hours:
+                <span title="${loggedHoursTooltip}" style="display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; background: #e2e8f0; color: #334155; font-size: 0.7rem; font-weight: 800; cursor: help;">?</span>
+              </span>
+              <strong>${loggedHoursVal} hrs</strong>
+            </div>
+            <div style="font-size: 0.74rem; color: #64748b; background: #f8fafc; border: 1px solid #f1f5f9; border-radius: 6px; padding: 6px 8px;">
+              ${loggedHoursTooltip}
+            </div>
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <span style="color: #64748b;">Revision Count:</span>
+              <span class="fin-badge neutral">${t.revision_count || 0} rounds</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Creative Brief -->
+        <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 1.25rem; box-shadow: 0 1px 3px rgba(0,0,0,0.03);">
+          <h4 style="margin: 0 0 0.75rem 0; font-size: 0.98rem; font-weight: 800; color: #0f172a; border-bottom: 1px solid #f1f5f9; padding-bottom: 0.5rem;">Creative Brief &amp; Specifications</h4>
+          <p style="margin: 0 0 0.85rem 0; font-size: 0.85rem; color: #334155; line-height: 1.55; white-space: pre-wrap;">${t.purpose || t.description || 'No detailed creative objective provided.'}</p>
+
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 0.8rem; color: #475569; background: #f8fafc; padding: 10px; border-radius: 8px; border: 1px solid #f1f5f9; margin-bottom: 0.85rem;">
+            <div>
+              <span style="color: #64748b; font-size: 0.7rem; display: block; font-weight: 700;">TARGET AUDIENCE</span>
+              <strong>${t.target_audience || 'General Audience'}</strong>
+            </div>
+            <div>
+              <span style="color: #64748b; font-size: 0.7rem; display: block; font-weight: 700;">PUBLISHING CHANNEL</span>
+              <strong>${t.publishing_channel || 'Multi-channel'}</strong>
+            </div>
+          </div>
+
+          ${t.final_copy ? `
+            <div style="margin-bottom: 0.85rem; background: #f0fdf4; border-left: 4px solid #10b981; padding: 8px 10px; border-radius: 0 8px 8px 0;">
+              <div style="font-size: 0.7rem; font-weight: 700; color: #047857; text-transform: uppercase; margin-bottom: 3px;">Exact Mandatory Copy</div>
+              <div style="font-size: 0.82rem; color: #1e293b; font-family: monospace; white-space: pre-wrap;">${t.final_copy}</div>
+            </div>
+          ` : ''}
+
+          ${Object.keys(typeFields).length > 0 ? `
+            <div style="margin-bottom: 0.85rem;">
+              <label style="font-size: 0.72rem; font-weight: 700; color: #475569; text-transform: uppercase; display: block; margin-bottom: 4px;">Output Specifications</label>
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 0.8rem; background: #f8fafc; padding: 10px 12px; border-radius: 8px; border: 1px solid #e2e8f0;">
+                ${Object.entries(typeFields).filter(([k]) => !['project_relation_type', 'external_project_name', 'project_relation_notes'].includes(k)).map(([k, v]) => `
+                  <div><strong style="text-transform: capitalize;">${k.replace(/_/g, ' ')}:</strong> ${v}</div>
+                `).join('') || '<div style="color:#94a3b8;">Standard specifications</div>'}
+              </div>
+            </div>
+          ` : ''}
+
+          ${(t.reference_link || t.reference_links) ? `
+            <div style="margin-bottom: 0.65rem; font-size: 0.82rem;">
+              <strong style="color: #334155;">Reference Links:</strong>
+              <a href="${t.reference_link || t.reference_links}" target="_blank" rel="noopener noreferrer" style="color: #0284c7; word-break: break-all; margin-left: 4px;">${t.reference_link || t.reference_links} ↗</a>
+            </div>
+          ` : ''}
+
+          ${attachmentsList.length > 0 ? `
+            <div style="margin-bottom: 0.65rem; font-size: 0.82rem;">
+              <strong style="color: #334155; display: block; margin-bottom: 4px;">Attachments:</strong>
+              <div style="display: flex; flex-wrap: wrap; gap: 6px;">
+                ${attachmentsList.map((att, idx) => {
+                  const attUrl = typeof att === 'string' ? resolveMediaUrl(att) : resolveMediaUrl(att?.url || '');
+                  const attLabel = typeof att === 'string' ? (att.split('/').pop() || `Attachment ${idx + 1}`) : (att?.name || `Attachment ${idx + 1}`);
+                  return `<a href="${attUrl}" target="_blank" rel="noopener noreferrer" class="fin-btn outline sm" style="text-decoration: none; font-size: 0.76rem;">📎 ${attLabel}</a>`;
+                }).join('')}
+              </div>
+            </div>
+          ` : ''}
+
+          ${t.brand_constraints ? `
+            <div style="margin-top: 0.65rem; background: #f0fdf4; border-left: 3px solid #10b981; padding: 8px 10px; border-radius: 0 6px 6px 0; font-size: 0.8rem; color: #065f46;">
+              <strong>Branding Constraints:</strong> ${t.brand_constraints}
+            </div>
+          ` : ''}
+        </div>
+      </div>
+    `;
+
+    // TAB 2: Brand Kit
+    const brandKitTabHtml = `
+      <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 1.25rem; box-shadow: 0 1px 3px rgba(0,0,0,0.03); width: 100%; box-sizing: border-box;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; border-bottom: 1px solid #f1f5f9; padding-bottom: 0.6rem; flex-wrap: wrap; gap: 8px;">
+          <h4 style="margin: 0; font-size: 1rem; font-weight: 800; color: #0f172a;">Brand Kit &amp; Identity Guidelines</h4>
+          <span class="fin-badge fin-badge-primary" style="font-size: 0.78rem;">
+            🎨 ${t.brand_kit_name || 'RLabZ Core Brand'}
+          </span>
+        </div>
+        ${brandKit ? `
+          <div style="display: flex; flex-direction: column; gap: 14px;">
+            <div>
+              <label style="font-size: 0.74rem; font-weight: 700; color: #64748b; text-transform: uppercase; display: block; margin-bottom: 6px;">Color Palette</label>
+              ${renderBrandColors(brandKit.color_palette || brandKit.brand_colors)}
+            </div>
+            <div>
+              <label style="font-size: 0.74rem; font-weight: 700; color: #64748b; text-transform: uppercase; display: block; margin-bottom: 6px;">Typography Rules</label>
+              <div style="font-size: 0.82rem; color: #334155; background: #f8fafc; padding: 8px 12px; border-radius: 8px; border: 1px solid #e2e8f0; line-height: 1.45;">
+                ${renderBrandTypography(brandKit.typography_rules || brandKit.typography)}
+              </div>
+            </div>
+            ${renderBrandLogos(brandKit.logo_assets || brandKit.downloadable_kits)}
+            ${t.brand_constraints ? `
+              <div style="background: #f0fdf4; border-left: 3px solid #10b981; padding: 8px 12px; border-radius: 0 6px 6px 0; font-size: 0.8rem; color: #065f46;">
+                <strong>Constraints:</strong> ${t.brand_constraints}
+              </div>
+            ` : ''}
+          </div>
+        ` : `
+          <div style="font-size: 0.84rem; color: #64748b; background: #fafafa; border: 1px dashed #cbd5e1; border-radius: 8px; padding: 18px; text-align: center;">
+            Standard RLabZ brand palette (#009688 Primary Teal) and Sans-serif typography apply.
+          </div>
+        `}
+      </div>
+    `;
+
+    // TAB 3: Deliverables & Feedback (Default Workspace)
+    const briefObjectiveRaw = t.purpose || t.description || 'No detailed creative objective provided.';
+    const briefObjectiveShort = briefObjectiveRaw.length > 140 ? `${briefObjectiveRaw.slice(0, 140).trim()}…` : briefObjectiveRaw;
+
+    const deliverablesTabHtml = `
+      <div style="display: grid; grid-template-columns: minmax(260px, 320px) minmax(0, 1fr); gap: 1.25rem; align-items: start;">
+        <!-- LEFT SIDEBAR: Shortened Creative Brief, Brand Kit Summary & Compact Work Log -->
+        <div style="display: flex; flex-direction: column; gap: 1rem; min-width: 0;">
+          <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 1rem 1.15rem; box-shadow: 0 1px 3px rgba(0,0,0,0.03); overflow: hidden; box-sizing: border-box;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 0.5rem; flex-wrap: wrap;">
+              <h4 style="margin: 0; font-size: 0.9rem; font-weight: 800; color: #0f172a;">Creative Brief Summary</h4>
+              ${getStatusBadge(t.status)}
+            </div>
+            <div style="font-weight: 700; font-size: 0.92rem; color: #1e293b; margin-bottom: 0.45rem; overflow-wrap: anywhere;">${t.title}</div>
+            <p style="margin: 0 0 0.7rem 0; font-size: 0.8rem; color: #475569; line-height: 1.45; overflow-wrap: anywhere;">${briefObjectiveShort}</p>
+            <div style="display: flex; flex-wrap: wrap; gap: 6px; font-size: 0.74rem; color: #475569; margin-bottom: 0.75rem;">
+              <span class="fin-badge neutral" style="max-width: 100%; white-space: normal; word-break: break-word; text-align: left; line-height: 1.3;">🎯 ${t.target_audience || 'General Audience'}</span>
+              <span class="fin-badge neutral" style="max-width: 100%; white-space: normal; word-break: break-word; text-align: left; line-height: 1.3;">📣 ${t.publishing_channel || 'Multi-channel'}</span>
+            </div>
+            <button type="button" class="fin-btn outline sm btn-goto-overview" style="width: 100%; justify-content: center;">
+              View Full Overview &amp; Brief →
+            </button>
+          </div>
+
+          <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 1rem 1.15rem; box-shadow: 0 1px 3px rgba(0,0,0,0.03); overflow: hidden; box-sizing: border-box;">
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 0.6rem; flex-wrap: wrap;">
+              <h4 style="margin: 0; font-size: 0.9rem; font-weight: 800; color: #0f172a;">Brand Kit</h4>
+              <span class="fin-badge fin-badge-primary" style="font-size: 0.72rem; max-width: 100%; white-space: normal; word-break: break-word;">
+                🎨 ${t.brand_kit_name || 'RLabZ Core Brand'}
+              </span>
+            </div>
+            ${brandKit ? `
+              <div style="margin-bottom: 0.6rem;">
+                ${renderBrandColors(brandKit.color_palette || brandKit.brand_colors)}
+              </div>
+              <div style="font-size: 0.76rem; color: #475569; background: #f8fafc; padding: 6px 8px; border-radius: 6px; border: 1px solid #e2e8f0; margin-bottom: 0.75rem; overflow-wrap: anywhere;">
+                ${renderBrandTypography(brandKit.typography_rules || brandKit.typography)}
+              </div>
+            ` : `
+              <div style="font-size: 0.78rem; color: #64748b; margin-bottom: 0.75rem;">Using "${t.brand_kit_name || 'Default'}" guidelines.</div>
+            `}
+            <button type="button" class="fin-btn outline sm btn-goto-brandkit" style="width: 100%; justify-content: center;">
+              View Full Brand Kit →
+            </button>
+          </div>
+
+          <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 1rem 1.15rem; box-shadow: 0 1px 3px rgba(0,0,0,0.03); box-sizing: border-box;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.6rem;">
+              <h4 style="margin: 0; font-size: 0.9rem; font-weight: 800; color: #0f172a;">Work Log &amp; Effort</h4>
+              <button type="button" id="btn-quick-log-hours" class="fin-btn outline sm" style="font-size: 0.74rem; padding: 3px 8px;">+ Log Hours</button>
+            </div>
+            <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; display: flex; justify-content: space-between; align-items: center;">
+              <div>
+                <div style="font-size: 0.7rem; color: #64748b; font-weight: 700; text-transform: uppercase;">Logged</div>
+                <div style="font-size: 1.1rem; font-weight: 800; color: #009688;">${loggedHoursVal} hrs</div>
+              </div>
+              <div style="text-align: right;">
+                <div style="font-size: 0.7rem; color: #64748b; font-weight: 700; text-transform: uppercase;">Estimated</div>
+                <div style="font-size: 1.1rem; font-weight: 800; color: #475569;">${rawEstHours > 0 ? `${estHoursVal} hrs` : '—'}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- RIGHT COLUMN: Deliverables & Feedback -->
+        <div style="display: flex; flex-direction: column; gap: 1.25rem; min-width: 0;">
+          <div class="fin-panel" id="section-deliverable-submission" style="margin-bottom: 0;">
+            <div class="fin-panel-header" style="flex-wrap: wrap; gap: 10px;">
+              <div>
+                <div class="fin-panel-title">My Deliverables</div>
+                <div class="fin-panel-subtitle">File upload, sequential version history &amp; review preview</div>
+              </div>
+              <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <span class="fin-badge ${statusBadgeClass}" style="font-size: 0.76rem;">
+                  ${t.status}
+                </span>
+                <span class="fin-badge neutral" style="font-size: 0.76rem;">
+                  ${versions.length} Version${versions.length === 1 ? '' : 's'}
+                </span>
+              </div>
+            </div>
+
+            ${t.status === 'Revision' ? `
+              <div style="background: #fef2f2; border: 1px solid #fecaca; border-left: 4px solid #ef4444; border-radius: 8px; padding: 12px 14px; margin-bottom: 14px;">
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px;">
+                  <div style="display: flex; align-items: center; gap: 6px;">
+                    <span style="font-size: 1.1rem;">⚠️</span>
+                    <strong style="color: #991b1b; font-size: 0.9rem;">Reviewer Requested Revisions (Round ${t.revision_count || 1})</strong>
+                  </div>
+                  <span class="fin-badge danger" style="font-size: 0.72rem;">Target: V${latestVersion?.version_number || 1}</span>
+                </div>
+                <div style="font-size: 0.84rem; color: #7f1d1d; background: #fff5f5; border: 1px dashed #fca5a5; padding: 8px 12px; border-radius: 6px; line-height: 1.45; white-space: pre-wrap;">
+                  ${latestRevisionFeedback || 'Please address reviewer feedback, adjust the creative deliverable, and upload the next version below.'}
+                </div>
+              </div>
+            ` : ''}
+
+            ${isApproved ? `
+              <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-left: 4px solid #10b981; border-radius: 8px; padding: 12px 14px; display: flex; align-items: center; gap: 10px; margin-bottom: 14px;">
+                <span style="font-size: 1.4rem;">✅</span>
+                <div>
+                  <div style="font-weight: 800; color: #166534; font-size: 0.92rem;">Deliverable Approved &amp; Signed Off</div>
+                  <div style="font-size: 0.8rem; color: #15803d; margin-top: 1px;">
+                    The final version is archived below in read-only mode. New uploads are disabled.
+                  </div>
+                </div>
+              </div>
+            ` : ''}
+
+            ${canSubmitDeliverable ? `
+              <div style="background: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 16px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.03);">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                  <strong style="font-size: 0.95rem; color: #0f172a;">
+                    Upload Deliverable Version V${(latestVersion?.version_number || 0) + 1}
+                  </strong>
+                  <span class="fin-badge fin-badge-primary" style="font-size: 0.72rem;">
+                    Sequential V${(latestVersion?.version_number || 0) + 1}
+                  </span>
+                </div>
+
+                <div id="deliverable-dropzone" style="border: 2px dashed #009688; border-radius: 8px; padding: 18px 14px; text-align: center; background: #f0fdf9; cursor: pointer; transition: all 0.2s ease;">
+                  <input type="file" id="deliverable-file-input" accept="image/png,image/jpeg,image/webp,image/svg+xml,application/pdf,video/mp4,video/webm" style="display: none;" />
+                  <div style="font-size: 1.6rem; margin-bottom: 2px;">📁</div>
+                  <div style="font-weight: 700; color: #004d40; font-size: 0.9rem;">Drag &amp; drop design file here, or click to browse</div>
+                  <div style="font-size: 0.75rem; color: #00796b; margin-top: 2px;">Supports PNG, JPG, WEBP, SVG, PDF, MP4, WEBM (Max 50MB)</div>
+
+                  <div id="dropzone-file-display" style="display: none; margin-top: 10px; padding: 6px 12px; background: #ffffff; border: 1px solid #a7f3d0; border-radius: 6px; font-size: 0.8rem; color: #065f46; font-weight: 600; align-items: center; justify-content: space-between;">
+                    <span id="dropzone-file-name">Selected File</span>
+                    <button type="button" id="btn-remove-selected-file" style="background: none; border: none; color: #dc2626; font-weight: 700; cursor: pointer; padding: 2px 6px;">✕ Remove</button>
+                  </div>
+                </div>
+
+                <div style="margin-top: 10px;">
+                  <label style="font-size: 0.74rem; font-weight: 700; color: #475569; text-transform: uppercase; display: block; margin-bottom: 4px;">
+                    External Cloud Link / Figma (Optional if file uploaded)
+                  </label>
+                  <input type="url" id="deliverable-external-url" class="fin-input" placeholder="https://drive.google.com/... or Figma presentation link" style="width: 100%; font-size: 0.82rem;" />
+                </div>
+
+                <div style="margin-top: 10px;">
+                  <label style="font-size: 0.74rem; font-weight: 700; color: #475569; text-transform: uppercase; display: block; margin-bottom: 4px;">
+                    Change Notes &amp; Version Summary *
+                  </label>
+                  <textarea id="deliverable-change-notes" class="fin-input" rows="2" placeholder="Detail what was created or adjusted in this version..." style="width: 100%; font-size: 0.82rem; resize: vertical;" required></textarea>
+                </div>
+
+                <div style="margin-top: 12px; display: flex; justify-content: flex-end; align-items: center; gap: 10px;">
+                  <span style="font-size: 0.76rem; color: #64748b;">Advances ticket to <strong>Submitted</strong> for review</span>
+                  <button type="button" id="btn-submit-deliverable" class="fin-btn primary" style="background: #009688; border-color: #009688; font-weight: 700; padding: 7px 16px; font-size: 0.84rem;">
+                    🚀 Submit for Review (V${(latestVersion?.version_number || 0) + 1})
+                  </button>
+                </div>
+              </div>
+            ` : ''}
+
+            ${versions.length === 0 ? `
+              <div style="padding: 1.5rem 1rem; text-align: center; background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 10px;">
+                <div style="font-size: 1.75rem; margin-bottom: 4px;">🎨</div>
+                <div style="font-weight: 700; font-size: 0.95rem; color: #334155;">No deliverables submitted yet</div>
+                <p style="margin: 4px 0 0 0; font-size: 0.8rem; color: #64748b;">Upload Version V1 above to submit your first deliverable for review.</p>
+              </div>
+            ` : `
+              <div style="margin-bottom: 16px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                  <strong style="font-size: 0.9rem; color: #0f172a;">
+                    Previewing Deliverable V${currentVersion.version_number}
+                  </strong>
+                  ${currentVersion?.is_approved ? '<span class="fin-badge success">✓ Approved Deliverable</span>' : ''}
+                </div>
+
+                <div style="background: #0f172a; border-radius: 8px; min-height: 260px; max-height: 440px; display: flex; align-items: center; justify-content: center; position: relative; overflow: hidden; margin-bottom: 8px;">
+                  ${(currentVersion.file_type === 'video' || (currentVersion.file_type && currentVersion.file_type.includes('video')) || (currentVersion.file_url && currentVersion.file_url.match(/\.(mp4|webm|mov|ogg|m4v)$/i))) ? `
+                    <video src="${resolveMediaUrl(currentVersion.file_url)}" controls style="max-width: 100%; max-height: 420px; object-fit: contain;"></video>
+                  ` : (currentVersion.file_type === 'pdf' || (currentVersion.file_url && currentVersion.file_url.match(/\.pdf$/i))) ? `
+                    <div style="text-align: center; padding: 30px; color: #e2e8f0;">
+                      <div style="font-size: 3rem; margin-bottom: 8px;">📄</div>
+                      <div style="font-weight: 700; font-size: 1rem;">PDF Deliverable Document</div>
+                      <div style="font-size: 0.8rem; color: #94a3b8; margin: 4px 0 14px 0;">${currentVersion.file_name || 'Document.pdf'}</div>
+                      <a href="${resolveMediaUrl(currentVersion.file_url)}" target="_blank" download class="fin-btn primary sm" style="text-decoration: none;">
+                        Open / Download PDF ↗
+                      </a>
+                    </div>
+                  ` : currentVersion.file_url ? `
+                    <img src="${resolveMediaUrl(currentVersion.file_url)}" alt="Version V${currentVersion.version_number}" id="student-preview-img" onerror="this.onerror=null; this.src='https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=800';" style="max-width: 100%; max-height: 420px; object-fit: contain; cursor: zoom-in;" title="Click to zoom preview" />
+                    <button type="button" id="btn-zoom-preview" class="fin-btn sm" style="position: absolute; bottom: 8px; right: 8px; background: rgba(15, 23, 42, 0.85); color: #fff; font-size: 0.72rem; backdrop-filter: blur(4px);">
+                      🔍 Zoom
+                    </button>
+                  ` : `
+                    <div style="color: #94a3b8; font-size: 0.85rem; padding: 24px; text-align: center;">
+                      External cloud link deliverable submission
+                    </div>
+                  `}
+                </div>
+
+                <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px 12px; font-size: 0.82rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
+                  <div>
+                    <strong style="color: #0f172a;">V${currentVersion.version_number} by ${currentVersion.uploader_name || 'Designer'}</strong>
+                    <span style="color: #64748b; font-size: 0.74rem;"> · ${new Date(currentVersion.created_at).toLocaleString('en-IN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+                  </div>
+                  <div style="color: #334155; font-style: italic;">
+                    "${currentVersion.change_notes || 'Deliverable submission'}"
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <h4 style="margin: 0 0 8px 0; font-size: 0.9rem; font-weight: 700; color: #0f172a; display: flex; align-items: center; justify-content: space-between;">
+                  <span>Sequential Versions (${versions.length})</span>
+                  <span style="font-size: 0.74rem; color: #64748b; font-weight: 400;">All submissions preserved</span>
+                </h4>
+                <div style="display: flex; flex-direction: column; gap: 8px;">
+                  ${versions.map((v) => {
+                    const isSelected = currentVersion && currentVersion.id === v.id;
+                    let reviewBadge = '<span class="fin-badge neutral">Superseded</span>';
+                    if (v.is_approved) {
+                      reviewBadge = '<span class="fin-badge success">✓ Approved Final</span>';
+                    } else if (v.is_current) {
+                      if (t.status === 'Revision') reviewBadge = '<span class="fin-badge danger">⚠️ Revision Requested</span>';
+                      else if (t.status === 'Submitted' || t.status === 'In Review') reviewBadge = '<span class="fin-badge warning">⏳ In Review</span>';
+                      else reviewBadge = '<span class="fin-badge info">Current</span>';
+                    }
+                    return `
+                      <div class="version-history-item ${isSelected ? 'selected' : ''}" style="background: ${isSelected ? '#f0fdf4' : '#ffffff'}; border: 1px solid ${isSelected ? '#86efac' : '#e2e8f0'}; border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+                          <div style="display: flex; align-items: center; gap: 8px;">
+                            <span style="font-weight: 800; font-family: monospace; font-size: 0.88rem; background: #e0f2fe; color: #0369a1; padding: 2px 8px; border-radius: 4px;">
+                              V${v.version_number}
+                            </span>
+                            ${reviewBadge}
+                            <span style="font-size: 0.74rem; color: #64748b;">
+                              ${new Date(v.created_at).toLocaleString('en-IN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                            </span>
+                          </div>
+                          <div style="display: flex; align-items: center; gap: 6px;">
+                            ${v.file_url ? `
+                              <a href="${resolveMediaUrl(v.file_url)}" target="_blank" download class="fin-btn outline sm" style="font-size: 0.72rem; padding: 2px 8px;" title="Download deliverable file">
+                                ⬇ Download
+                              </a>
+                            ` : ''}
+                            <button type="button" class="fin-btn ${isSelected ? 'primary' : 'outline'} sm btn-inspect-version" data-version-id="${v.id}" style="font-size: 0.72rem; padding: 2px 8px;">
+                              ${isSelected ? '👁 Inspecting' : '👁 Inspect'}
+                            </button>
+                          </div>
+                        </div>
+                        <div style="font-size: 0.8rem; color: #334155; line-height: 1.4; background: #f8fafc; padding: 4px 8px; border-radius: 4px;">
+                          <span style="font-weight: 600; color: #475569;">Notes:</span> ${v.change_notes || 'Deliverable submission'}
+                        </div>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+            `}
+          </div>
+
+          <div class="fin-panel" style="margin-bottom: 0;">
+            <div class="fin-panel-header">
+              <div>
+                <div class="fin-panel-title">Feedback &amp; Revisions</div>
+                <div class="fin-panel-subtitle">Reviewer discussion and revision instructions</div>
+              </div>
+              <span class="fin-badge fin-badge-info" style="font-size: 0.74rem;">
+                ${versionComments.length} note${versionComments.length === 1 ? '' : 's'}${currentVersion ? ` on V${currentVersion.version_number}` : ''}
+              </span>
+            </div>
+
+            <div style="display: flex; flex-direction: column; gap: 8px; max-height: 280px; overflow-y: auto; margin-bottom: 12px;">
+              ${versionComments.length > 0 ? versionComments.map(c => `
+                <div style="background: ${c.status === 'resolved' ? '#f0fdf4' : '#f8fafc'}; border: 1px solid ${c.status === 'resolved' ? '#bbf7d0' : '#e2e8f0'}; border-radius: 8px; padding: 10px 12px; font-size: 0.82rem;">
+                  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                    <span style="font-weight: 700; color: #0f172a;">${c.author_name || c.user_name || 'Reviewer'} (${c.author_role || 'Lead'})</span>
+                    <div style="display: flex; align-items: center; gap: 6px;">
+                      <button type="button" class="btn-toggle-resolve" data-comment-id="${c.id}" style="background: none; border: 1px solid ${c.status === 'resolved' ? '#10b981' : '#cbd5e1'}; color: ${c.status === 'resolved' ? '#166534' : '#64748b'}; border-radius: 4px; padding: 1px 6px; font-size: 0.68rem; font-weight: 700; cursor: pointer;">
+                        ${c.status === 'resolved' ? '✓ Resolved' : 'Mark Resolved'}
+                      </button>
+                    </div>
+                  </div>
+                  <div style="color: #334155; line-height: 1.45; white-space: pre-wrap;">${c.comment}</div>
+                </div>
+              `).join('') : `
+                <div style="font-size: 0.82rem; color: #94a3b8; font-style: italic; text-align: center; padding: 16px;">
+                  No feedback comments${currentVersion ? ` on Version V${currentVersion.version_number}` : ' yet'}.
+                </div>
+              `}
+            </div>
+
+            <form id="form-add-comment" style="display: flex; gap: 8px;">
+              <input type="text" id="input-new-comment" class="fin-input" placeholder="Add reply or clarification..." style="flex: 1; font-size: 0.82rem;" required />
+              <button type="submit" class="fin-btn primary sm" style="white-space: nowrap;">Send</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    `;
+
+    // TAB 4: Activity History
+    const historyTabHtml = `
+      <div style="display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(260px, 1fr); gap: 1.25rem; align-items: start;">
+        <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 1.25rem; box-shadow: 0 1px 3px rgba(0,0,0,0.03);">
+          <h4 style="margin: 0 0 0.85rem 0; font-size: 1rem; font-weight: 800; color: #0f172a; border-bottom: 1px solid #f1f5f9; padding-bottom: 0.6rem;">Audit &amp; Status Timeline</h4>
+          <div style="display: flex; flex-direction: column; gap: 8px; max-height: 520px; overflow-y: auto;">
+            ${history.length === 0 ? `
+              <div style="color: #94a3b8; font-size: 0.85rem; text-align: center; padding: 2rem;">No audit events recorded yet.</div>
+            ` : history.map(h => `
+              <div style="font-size: 0.82rem; padding: 10px 12px; background: #f8fafc; border-radius: 8px; border-left: 3px solid #0284c7;">
+                <div style="display: flex; justify-content: space-between; color: #64748b; margin-bottom: 3px;">
+                  <strong>${h.actor_name || 'System'}</strong>
+                  <span>${h.created_at ? new Date(h.created_at).toLocaleString('en-IN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''}</span>
+                </div>
+                <div style="color: #0f172a; font-weight: 600;">${(h.action || 'updated').replace(/_/g, ' ').toUpperCase()}</div>
+                ${h.reason ? `<div style="color: #475569; margin-top: 2px;">${h.reason}</div>` : ''}
+                ${(h.previous_value || h.new_value) ? `<div style="font-size: 0.75rem; color: #64748b; margin-top: 3px;">${h.previous_value || '—'} → ${h.new_value || '—'}</div>` : ''}
+              </div>
+            `).join('')}
+          </div>
+        </div>
+
+        <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 1.25rem; box-shadow: 0 1px 3px rgba(0,0,0,0.03);">
+          <h4 style="margin: 0 0 0.85rem 0; font-size: 1rem; font-weight: 800; color: #0f172a; border-bottom: 1px solid #f1f5f9; padding-bottom: 0.6rem;">Recorded Time Entries</h4>
+          <div style="display: flex; flex-direction: column; gap: 8px; max-height: 520px; overflow-y: auto;">
+            ${workLogs.length === 0 ? `
+              <div style="color: #94a3b8; font-size: 0.82rem; text-align: center; padding: 1.5rem;">
+                No individual time-log entries recorded yet. Baseline hours (${loggedHoursVal}h) are preserved on this ticket.
+              </div>
+            ` : workLogs.map(wl => `
+              <div style="font-size: 0.8rem; padding: 8px 10px; background: #f8fafc; border-radius: 8px; border: 1px solid #e2e8f0;">
+                <div style="display: flex; justify-content: space-between; font-weight: 700; color: #0f172a;">
+                  <span>${wl.actor_name || 'Designer'}</span>
+                  <span style="color: #047857;">+${parseFloat(wl.hours_worked || 0).toFixed(2)}h</span>
+                </div>
+                <div style="color: #475569; margin-top: 2px;">${wl.notes || 'Design work'}</div>
+                <div style="font-size: 0.72rem; color: #94a3b8; margin-top: 2px;">${wl.work_date || ''}</div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      </div>
+    `;
+
     return `
-      <div class="student-design-studio-view animate-fade-in" style="display: flex; flex-direction: column; gap: 1.5rem;">
-        
+      <div class="student-design-studio-view animate-fade-in" style="display: flex; flex-direction: column; gap: 1.25rem;">
         <!-- Header & Top Action Strip -->
         <div class="fin-panel" style="margin-bottom: 0;">
           <button type="button" id="btn-back-to-ticket-list" class="fin-back-link" style="margin-bottom: 12px;">
@@ -402,32 +859,29 @@ export async function StudentDesign(route, router) {
 
           <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 14px;">
             <div>
-              <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px;">
+              <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px;">
                 <span style="font-family: monospace; font-size: 1.05rem; font-weight: 800; color: #0284c7; background: #e0f2fe; padding: 2px 10px; border-radius: 6px; border: 1px solid #bae6fd;">
                   ${t.ticket_number}
                 </span>
-                <span class="fin-badge ${statusBadgeClass}" style="font-size: 0.82rem; padding: 4px 12px;">
-                  ${t.status}
-                </span>
-                <span class="fin-badge ${priorityBadgeClass}" style="font-size: 0.82rem; padding: 4px 12px; text-transform: uppercase;">
-                  ${t.priority}
-                </span>
-                <span style="font-size: 0.78rem; font-weight: 700; color: #475569; background: #f1f5f9; padding: 4px 10px; border-radius: 6px;">
-                  Ball: <strong>${t.ball_is_with || 'Designer'}</strong>
-                </span>
+                ${getStatusBadge(t.status)}
+                ${getPriorityBadge(t.priority)}
+                ${getBallBadge(t.ball_is_with || 'Designer')}
               </div>
-              <h1 style="font-size: 1.4rem; font-weight: 800; color: #0f172a; margin: 0 0 6px 0;">
+              <h1 style="font-size: 1.35rem; font-weight: 800; color: #0f172a; margin: 0 0 6px 0;">
                 ${t.title}
               </h1>
               <div style="font-size: 0.84rem; color: #64748b; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                 <span>Work Type: <strong style="text-transform: capitalize;">${(t.work_type || 'design').replace('_', ' ')}</strong></span>
                 <span>• Requester: <strong>${t.requester_name || 'Design Lead'} (${t.requesting_division || 'General'})</strong></span>
-                ${t.project_title ? `<span>• Project: <strong>${t.project_title}</strong></span>` : ''}
+                <span>• ${renderProjectBadge(t, { compact: true, showClient: true })}</span>
               </div>
             </div>
 
             <!-- Contextual Task Actions -->
             <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+              <span class="fin-badge neutral" title="${loggedHoursTooltip}" style="font-size: 0.78rem; padding: 5px 10px;">
+                ⏱️ ${loggedHoursVal}h / ${estHoursVal}h est.
+              </span>
               ${(t.status === 'Assigned' || t.status === 'New') ? `
                 <button type="button" id="btn-start-work" class="fin-btn primary sm" style="background: #059669; border-color: #059669;">
                   ▶ Start Task
@@ -447,467 +901,18 @@ export async function StudentDesign(route, router) {
           </div>
         </div>
 
-        <!-- 2-Column Grid: Left (Brief, Brand Kit, Work Log & Timeline), Right (My Deliverables & Feedback) -->
-        <div style="display: grid; grid-template-columns: minmax(320px, 400px) 1fr; gap: 1.5rem; align-items: start;">
-          
-          <!-- LEFT COLUMN: Brief, Compact Brand Kit, Work Log & Timeline -->
-          <div style="display: flex; flex-direction: column; gap: 1.25rem;">
-
-            <!-- Creative Brief & Specifications (Rendered once per page) -->
-            <div class="fin-panel" style="margin-bottom: 0;">
-              <div class="fin-panel-header">
-                <div>
-                  <div class="fin-panel-title">Creative Brief &amp; Specifications</div>
-                  <div class="fin-panel-subtitle">Requester guidance and output requirements</div>
-                </div>
-              </div>
-
-              <!-- Key Deadlines & Specs Grid -->
-              <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 14px; margin-bottom: 14px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; font-size: 0.82rem;">
-                <div>
-                  <span style="color: #64748b; font-weight: 700; text-transform: uppercase; font-size: 0.72rem;">Committed Deadline</span>
-                  <div style="font-weight: 800; color: #0f172a; margin-top: 2px;">
-                    📅 ${t.committed_delivery_date ? new Date(t.committed_delivery_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : (t.required_by ? new Date(t.required_by).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Flexible Allocation')}
-                  </div>
-                </div>
-                ${t.publishing_channel ? `
-                  <div>
-                    <span style="color: #64748b; font-weight: 700; text-transform: uppercase; font-size: 0.72rem;">Publishing Channel</span>
-                    <div style="font-weight: 800; color: #0f172a; margin-top: 2px;">
-                      🌐 ${t.publishing_channel}
-                    </div>
-                  </div>
-                ` : ''}
-                ${t.target_audience ? `
-                  <div>
-                    <span style="color: #64748b; font-weight: 700; text-transform: uppercase; font-size: 0.72rem;">Target Audience</span>
-                    <div style="font-weight: 700; color: #0f172a; margin-top: 2px;">
-                      🎯 ${t.target_audience}
-                    </div>
-                  </div>
-                ` : ''}
-                <div>
-                  <span style="color: #64748b; font-weight: 700; text-transform: uppercase; font-size: 0.72rem;">Work Type</span>
-                  <div style="font-weight: 700; color: #0f172a; margin-top: 2px; text-transform: capitalize;">
-                    🎨 ${(t.work_type || 'design').replace('_', ' ')}
-                  </div>
-                </div>
-              </div>
-
-              <!-- Full Description (Hidden if empty) -->
-              ${t.description ? `
-                <div style="margin-bottom: 14px;">
-                  <label style="font-size: 0.76rem; font-weight: 700; color: #475569; text-transform: uppercase; display: block; margin-bottom: 4px;">Brief Description</label>
-                  <div style="font-size: 0.88rem; color: #1e293b; line-height: 1.5; white-space: pre-wrap; background: #fafafa; padding: 12px; border-radius: 8px; border: 1px solid #f1f5f9;">
-                    ${t.description}
-                  </div>
-                </div>
-              ` : ''}
-
-              <!-- Final Copy / Mandatory Text -->
-              ${t.final_copy ? `
-                <div style="margin-bottom: 14px;">
-                  <label style="font-size: 0.76rem; font-weight: 700; color: #475569; text-transform: uppercase; display: block; margin-bottom: 4px;">Mandatory Headline / Copy Text</label>
-                  <div style="font-size: 0.85rem; color: #047857; background: #f0fdf4; border-left: 3px solid #10b981; padding: 10px 14px; border-radius: 0 8px 8px 0; font-family: monospace; white-space: pre-wrap;">
-                    ${t.final_copy}
-                  </div>
-                </div>
-              ` : ''}
-
-              <!-- Output Specifications -->
-              ${Object.keys(typeFields).length > 0 ? `
-                <div style="margin-bottom: 14px;">
-                  <label style="font-size: 0.76rem; font-weight: 700; color: #475569; text-transform: uppercase; display: block; margin-bottom: 4px;">Output Specifications</label>
-                  <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 0.8rem; background: #f8fafc; padding: 10px 12px; border-radius: 8px; border: 1px solid #e2e8f0;">
-                    ${Object.entries(typeFields).map(([k, v]) => `
-                      <div><strong style="text-transform: capitalize;">${k.replace(/_/g, ' ')}:</strong> ${v}</div>
-                    `).join('')}
-                  </div>
-                </div>
-              ` : ''}
-
-              <!-- Reference Links / Attachments -->
-              ${(t.reference_link || t.reference_links || (t.attachments && t.attachments.length > 0)) ? `
-                <div>
-                  <label style="font-size: 0.76rem; font-weight: 700; color: #475569; text-transform: uppercase; display: block; margin-bottom: 4px;">References &amp; Attachments</label>
-                  <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                    ${(t.reference_link || t.reference_links) ? `
-                      <a href="${t.reference_link || t.reference_links}" target="_blank" rel="noopener noreferrer" class="fin-btn outline sm" style="font-size: 0.76rem;">
-                        🔗 Reference Link ↗
-                      </a>
-                    ` : ''}
-                    ${(t.attachments || []).map((att, idx) => `
-                      <a href="${resolveMediaUrl(att.url || att)}" target="_blank" download class="fin-btn outline sm" style="font-size: 0.76rem;">
-                        📎 Attachment #${idx + 1}
-                      </a>
-                    `).join('')}
-                  </div>
-                </div>
-              ` : ''}
-            </div>
-
-            <!-- Compact Brand Kit Section (Rendered once per page) -->
-            <div class="fin-panel" style="margin-bottom: 0;">
-              <div class="fin-panel-header">
-                <div>
-                  <div class="fin-panel-title">Brand Kit &amp; Identity</div>
-                  <div class="fin-panel-subtitle">Official colors, typography, and logos</div>
-                </div>
-                <span class="fin-badge fin-badge-primary" style="font-size: 0.78rem;">
-                  🎨 ${t.brand_kit_name || 'RLabZ Core Brand'}
-                </span>
-              </div>
-
-              ${brandKit ? `
-                <div style="display: flex; flex-direction: column; gap: 12px;">
-                  <div>
-                    <label style="font-size: 0.74rem; font-weight: 700; color: #64748b; text-transform: uppercase; display: block; margin-bottom: 4px;">Color Palette</label>
-                    ${renderBrandColors(brandKit.color_palette || brandKit.brand_colors)}
-                  </div>
-
-                  <div>
-                    <label style="font-size: 0.74rem; font-weight: 700; color: #64748b; text-transform: uppercase; display: block; margin-bottom: 4px;">Typography</label>
-                    <div style="font-size: 0.8rem; color: #334155; background: #f8fafc; padding: 6px 10px; border-radius: 6px; border: 1px solid #e2e8f0; line-height: 1.4;">
-                      ${renderBrandTypography(brandKit.typography_rules || brandKit.typography)}
-                    </div>
-                  </div>
-
-                  ${renderBrandLogos(brandKit.logo_assets || brandKit.downloadable_kits)}
-
-                  ${t.brand_constraints ? `
-                    <div style="background: #f0fdf4; border-left: 3px solid #10b981; padding: 6px 10px; border-radius: 0 6px 6px 0; font-size: 0.78rem; color: #065f46;">
-                      <strong>Constraints:</strong> ${t.brand_constraints}
-                    </div>
-                  ` : ''}
-                </div>
-              ` : `
-                <div style="font-size: 0.82rem; color: #64748b; background: #fafafa; border: 1px dashed #cbd5e1; border-radius: 6px; padding: 10px; text-align: center;">
-                  Standard RLabZ brand palette (#009688 Primary Teal) and Sans-serif typography apply.
-                </div>
-              `}
-            </div>
-
-            <!-- Compact Work Log Section (Single place for logged hours) -->
-            <div class="fin-panel" style="margin-bottom: 0;">
-              <div class="fin-panel-header">
-                <div>
-                  <div class="fin-panel-title">Work Log &amp; Effort</div>
-                  <div class="fin-panel-subtitle">Recorded creative time</div>
-                </div>
-                <button type="button" id="btn-quick-log-hours" class="fin-btn outline sm" style="font-size: 0.76rem;">
-                  + Log Hours
-                </button>
-              </div>
-
-              <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; font-size: 0.84rem; display: flex; justify-content: space-between; align-items: center;">
-                <div>
-                  <div style="font-size: 0.74rem; color: #64748b; font-weight: 700; text-transform: uppercase;">Hours Logged</div>
-                  <div style="font-size: 1.25rem; font-weight: 800; color: #009688;">
-                    ${parseFloat(t.actual_hours_logged || 0).toFixed(1)} hrs
-                  </div>
-                </div>
-                <div>
-                  <div style="font-size: 0.74rem; color: #64748b; font-weight: 700; text-transform: uppercase;">Estimated Effort</div>
-                  <div style="font-size: 1.25rem; font-weight: 800; color: #475569;">
-                    ${t.estimated_hours || 0} hrs
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Compact Activity Timeline (Audit events only, no duplicate versions) -->
-            <div class="fin-panel" style="margin-bottom: 0;">
-              <div class="fin-panel-header">
-                <div>
-                  <div class="fin-panel-title">Activity Timeline</div>
-                  <div class="fin-panel-subtitle">Lifecycle events &amp; audit history</div>
-                </div>
-              </div>
-
-              <div style="display: flex; flex-direction: column; gap: 8px; max-height: 220px; overflow-y: auto;">
-                ${history.length > 0 ? history.map(h => `
-                  <div style="display: flex; gap: 8px; font-size: 0.78rem; border-left: 2px solid #009688; padding-left: 8px;">
-                    <div style="flex: 1;">
-                      <div style="font-weight: 700; color: #0f172a;">
-                        ${(h.action || 'Event').replace(/_/g, ' ').toUpperCase()} 
-                        <span style="font-weight: 400; color: #64748b;">by ${h.actor_name || 'System'}</span>
-                      </div>
-                      ${h.reason ? `<div style="color: #475569; margin-top: 1px;">${h.reason}</div>` : ''}
-                      <div style="font-size: 0.7rem; color: #94a3b8; margin-top: 1px;">
-                        ${new Date(h.created_at).toLocaleString('en-IN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
-                      </div>
-                    </div>
-                  </div>
-                `).join('') : `
-                  <div style="font-size: 0.8rem; color: #94a3b8; font-style: italic; text-align: center; padding: 10px;">
-                    Ticket created and assigned.
-                  </div>
-                `}
-              </div>
-            </div>
-
-          </div>
-
-          <!-- RIGHT COLUMN: One "My Deliverables" Section & One "Feedback & Revisions" Section -->
-          <div style="display: flex; flex-direction: column; gap: 1.25rem;">
-            
-            <!-- ONE "My Deliverables" Section -->
-            <div class="fin-panel" id="section-deliverable-submission" style="margin-bottom: 0;">
-              <div class="fin-panel-header" style="flex-wrap: wrap; gap: 10px;">
-                <div>
-                  <div class="fin-panel-title">My Deliverables</div>
-                  <div class="fin-panel-subtitle">File upload, sequential version history &amp; review preview</div>
-                </div>
-                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                  <span class="fin-badge ${statusBadgeClass}" style="font-size: 0.76rem;">
-                    ${t.status}
-                  </span>
-                  <span class="fin-badge neutral" style="font-size: 0.76rem;">
-                    ${versions.length} Version${versions.length === 1 ? '' : 's'}
-                  </span>
-                </div>
-              </div>
-
-              ${t.status === 'Revision' ? `
-                <!-- Revision Instructions Banner -->
-                <div style="background: #fef2f2; border: 1px solid #fecaca; border-left: 4px solid #ef4444; border-radius: 8px; padding: 12px 14px; margin-bottom: 14px;">
-                  <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px;">
-                    <div style="display: flex; align-items: center; gap: 6px;">
-                      <span style="font-size: 1.1rem;">⚠️</span>
-                      <strong style="color: #991b1b; font-size: 0.9rem;">Reviewer Requested Revisions (Round ${t.revision_count || 1})</strong>
-                    </div>
-                    <span class="fin-badge danger" style="font-size: 0.72rem;">Target: V${latestVersion?.version_number || 1}</span>
-                  </div>
-                  <div style="font-size: 0.84rem; color: #7f1d1d; background: #fff5f5; border: 1px dashed #fca5a5; padding: 8px 12px; border-radius: 6px; line-height: 1.45; white-space: pre-wrap;">
-                    ${latestRevisionFeedback || 'Please address reviewer feedback, adjust the creative deliverable, and upload the next version below.'}
-                  </div>
-                </div>
-              ` : ''}
-
-              ${isApproved ? `
-                <!-- Approved Read-Only Notice Banner -->
-                <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-left: 4px solid #10b981; border-radius: 8px; padding: 12px 14px; display: flex; align-items: center; gap: 10px; margin-bottom: 14px;">
-                  <span style="font-size: 1.4rem;">✅</span>
-                  <div>
-                    <div style="font-weight: 800; color: #166534; font-size: 0.92rem;">Deliverable Approved &amp; Signed Off</div>
-                    <div style="font-size: 0.8rem; color: #15803d; margin-top: 1px;">
-                      The final version is archived below in read-only mode. New uploads are disabled.
-                    </div>
-                  </div>
-                </div>
-              ` : ''}
-
-              <!-- Upload Deliverable Box (Active when not approved/closed) -->
-              ${canSubmitDeliverable ? `
-                <div style="background: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 16px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.03);">
-                  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-                    <strong style="font-size: 0.95rem; color: #0f172a;">
-                      Upload Deliverable Version V${(latestVersion?.version_number || 0) + 1}
-                    </strong>
-                    <span class="fin-badge fin-badge-primary" style="font-size: 0.72rem;">
-                      Sequential V${(latestVersion?.version_number || 0) + 1}
-                    </span>
-                  </div>
-
-                  <!-- Drag & Drop Zone -->
-                  <div id="deliverable-dropzone" style="border: 2px dashed #009688; border-radius: 8px; padding: 18px 14px; text-align: center; background: #f0fdf9; cursor: pointer; transition: all 0.2s ease;">
-                    <input type="file" id="deliverable-file-input" accept="image/png,image/jpeg,image/webp,image/svg+xml,application/pdf,video/mp4,video/webm" style="display: none;" />
-                    <div style="font-size: 1.6rem; margin-bottom: 2px;">📁</div>
-                    <div style="font-weight: 700; color: #004d40; font-size: 0.9rem;">Drag &amp; drop design file here, or click to browse</div>
-                    <div style="font-size: 0.75rem; color: #00796b; margin-top: 2px;">Supports PNG, JPG, WEBP, SVG, PDF, MP4, WEBM (Max 50MB)</div>
-                    
-                    <div id="dropzone-file-display" style="display: none; margin-top: 10px; padding: 6px 12px; background: #ffffff; border: 1px solid #a7f3d0; border-radius: 6px; font-size: 0.8rem; color: #065f46; font-weight: 600; align-items: center; justify-content: space-between;">
-                      <span id="dropzone-file-name">Selected File</span>
-                      <button type="button" id="btn-remove-selected-file" style="background: none; border: none; color: #dc2626; font-weight: 700; cursor: pointer; padding: 2px 6px;">✕ Remove</button>
-                    </div>
-                  </div>
-
-                  <!-- Optional External Cloud / Figma Link -->
-                  <div style="margin-top: 10px;">
-                    <label style="font-size: 0.74rem; font-weight: 700; color: #475569; text-transform: uppercase; display: block; margin-bottom: 4px;">
-                      External Cloud Link / Figma (Optional if file uploaded)
-                    </label>
-                    <input type="url" id="deliverable-external-url" class="fin-input" placeholder="https://drive.google.com/... or Figma presentation link" style="width: 100%; font-size: 0.82rem;" />
-                  </div>
-
-                  <!-- Change Notes Field -->
-                  <div style="margin-top: 10px;">
-                    <label style="font-size: 0.74rem; font-weight: 700; color: #475569; text-transform: uppercase; display: block; margin-bottom: 4px;">
-                      Change Notes &amp; Version Summary *
-                    </label>
-                    <textarea id="deliverable-change-notes" class="fin-input" rows="2" placeholder="Detail what was created or adjusted in this version..." style="width: 100%; font-size: 0.82rem; resize: vertical;" required></textarea>
-                  </div>
-
-                  <!-- Submit Action Button -->
-                  <div style="margin-top: 12px; display: flex; justify-content: flex-end; align-items: center; gap: 10px;">
-                    <span style="font-size: 0.76rem; color: #64748b;">Advances ticket to <strong>Submitted</strong> for review</span>
-                    <button type="button" id="btn-submit-deliverable" class="fin-btn primary" style="background: #009688; border-color: #009688; font-weight: 700; padding: 7px 16px; font-size: 0.84rem;">
-                      🚀 Submit for Review (V${(latestVersion?.version_number || 0) + 1})
-                    </button>
-                  </div>
-                </div>
-              ` : ''}
-
-              <!-- Visual Deliverable Preview Inspector -->
-              <div style="margin-bottom: 16px;">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                  <strong style="font-size: 0.9rem; color: #0f172a;">
-                    ${currentVersion ? `Previewing Deliverable V${currentVersion.version_number}` : 'Deliverable Preview'}
-                  </strong>
-                  ${currentVersion?.is_approved ? '<span class="fin-badge success">✓ Approved Deliverable</span>' : ''}
-                </div>
-
-                <!-- Media Canvas -->
-                <div style="background: #0f172a; border-radius: 8px; min-height: 260px; max-height: 440px; display: flex; align-items: center; justify-content: center; position: relative; overflow: hidden; margin-bottom: 8px;">
-                  ${currentVersion ? (
-                    (currentVersion.file_type === 'video' || (currentVersion.file_type && currentVersion.file_type.includes('video')) || (currentVersion.file_url && currentVersion.file_url.match(/\.(mp4|webm|mov|ogg|m4v)$/i))) ? `
-                      <video src="${resolveMediaUrl(currentVersion.file_url)}" controls style="max-width: 100%; max-height: 420px; object-fit: contain;"></video>
-                    ` : (currentVersion.file_type === 'pdf' || (currentVersion.file_url && currentVersion.file_url.match(/\.pdf$/i))) ? `
-                      <div style="text-align: center; padding: 30px; color: #e2e8f0;">
-                        <div style="font-size: 3rem; margin-bottom: 8px;">📄</div>
-                        <div style="font-weight: 700; font-size: 1rem;">PDF Deliverable Document</div>
-                        <div style="font-size: 0.8rem; color: #94a3b8; margin: 4px 0 14px 0;">${currentVersion.file_name || 'Document.pdf'}</div>
-                        <a href="${resolveMediaUrl(currentVersion.file_url)}" target="_blank" download class="fin-btn primary sm" style="text-decoration: none;">
-                          Open / Download PDF ↗
-                        </a>
-                      </div>
-                    ` : currentVersion.file_url ? `
-                      <img src="${resolveMediaUrl(currentVersion.file_url)}" alt="Version V${currentVersion.version_number}" id="student-preview-img" onerror="this.onerror=null; this.src='https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=800';" style="max-width: 100%; max-height: 420px; object-fit: contain; cursor: zoom-in;" title="Click to zoom preview" />
-                      <button type="button" id="btn-zoom-preview" class="fin-btn sm" style="position: absolute; bottom: 8px; right: 8px; background: rgba(15, 23, 42, 0.85); color: #fff; font-size: 0.72rem; backdrop-filter: blur(4px);">
-                        🔍 Zoom
-                      </button>
-                    ` : `
-                      <div style="color: #94a3b8; font-size: 0.85rem; padding: 24px; text-align: center;">
-                        External cloud link deliverable submission
-                      </div>
-                    `
-                  ) : `
-                    <div style="text-align: center; padding: 36px 20px; color: #94a3b8;">
-                      <div style="font-size: 2.8rem; margin-bottom: 6px;">🎨</div>
-                      <div style="font-weight: 700; color: #cbd5e1; font-size: 0.95rem;">No Deliverable Draft Yet</div>
-                      <p style="font-size: 0.8rem; color: #64748b; margin-top: 4px;">Use the upload box above to submit Version V1.</p>
-                    </div>
-                  `}
-                </div>
-
-                <!-- Active Version Metadata -->
-                ${currentVersion ? `
-                  <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px 12px; font-size: 0.82rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
-                    <div>
-                      <strong style="color: #0f172a;">V${currentVersion.version_number} by ${currentVersion.uploader_name || 'Designer'}</strong>
-                      <span style="color: #64748b; font-size: 0.74rem;"> · ${new Date(currentVersion.created_at).toLocaleString('en-IN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
-                    </div>
-                    <div style="color: #334155; font-style: italic;">
-                      "${currentVersion.change_notes || 'Deliverable submission'}"
-                    </div>
-                  </div>
-                ` : ''}
-              </div>
-
-              <!-- Sequential Version History List -->
-              <div>
-                <h4 style="margin: 0 0 8px 0; font-size: 0.9rem; font-weight: 700; color: #0f172a; display: flex; align-items: center; justify-content: space-between;">
-                  <span>Sequential Versions (${versions.length})</span>
-                  <span style="font-size: 0.74rem; color: #64748b; font-weight: 400;">All submissions preserved</span>
-                </h4>
-
-                <div style="display: flex; flex-direction: column; gap: 8px;">
-                  ${versions.length > 0 ? versions.map((v) => {
-                    const isSelected = currentVersion && currentVersion.id === v.id;
-                    const vComments = comments.filter(c => c.version_id == v.id);
-                    
-                    let reviewBadge = '<span class="fin-badge neutral">Superseded</span>';
-                    if (v.is_approved) {
-                      reviewBadge = '<span class="fin-badge success">✓ Approved Final</span>';
-                    } else if (v.is_current) {
-                      if (t.status === 'Revision') reviewBadge = '<span class="fin-badge danger">⚠️ Revision Requested</span>';
-                      else if (t.status === 'Submitted' || t.status === 'In Review') reviewBadge = '<span class="fin-badge warning">⏳ In Review</span>';
-                      else reviewBadge = '<span class="fin-badge info">Current</span>';
-                    }
-
-                    return `
-                      <div class="version-history-item ${isSelected ? 'selected' : ''}" style="background: ${isSelected ? '#f0fdf4' : '#ffffff'}; border: 1px solid ${isSelected ? '#86efac' : '#e2e8f0'}; border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px;">
-                        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
-                          <div style="display: flex; align-items: center; gap: 8px;">
-                            <span style="font-weight: 800; font-family: monospace; font-size: 0.88rem; background: #e0f2fe; color: #0369a1; padding: 2px 8px; border-radius: 4px;">
-                              V${v.version_number}
-                            </span>
-                            ${reviewBadge}
-                            <span style="font-size: 0.74rem; color: #64748b;">
-                              ${new Date(v.created_at).toLocaleString('en-IN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
-                            </span>
-                          </div>
-
-                          <div style="display: flex; align-items: center; gap: 6px;">
-                            ${v.file_url ? `
-                              <a href="${resolveMediaUrl(v.file_url)}" target="_blank" download class="fin-btn outline sm" style="font-size: 0.72rem; padding: 2px 8px;" title="Download deliverable file">
-                                ⬇ Download
-                              </a>
-                            ` : ''}
-                            <button type="button" class="fin-btn ${isSelected ? 'primary' : 'outline'} sm btn-inspect-version" data-version-id="${v.id}" style="font-size: 0.72rem; padding: 2px 8px;">
-                              ${isSelected ? '👁 Inspecting' : '👁 Inspect'}
-                            </button>
-                          </div>
-                        </div>
-
-                        <div style="font-size: 0.8rem; color: #334155; line-height: 1.4; background: #f8fafc; padding: 4px 8px; border-radius: 4px;">
-                          <span style="font-weight: 600; color: #475569;">Notes:</span> ${v.change_notes || 'Deliverable submission'}
-                        </div>
-                      </div>
-                    `;
-                  }).join('') : `
-                    <div style="font-size: 0.82rem; color: #94a3b8; font-style: italic; text-align: center; padding: 16px; background: #f8fafc; border-radius: 6px;">
-                      No deliverable versions submitted yet. Upload V1 above.
-                    </div>
-                  `}
-                </div>
-              </div>
-
-            </div>
-
-            <!-- ONE "Feedback & Revisions" Section -->
-            <div class="fin-panel" style="margin-bottom: 0;">
-              <div class="fin-panel-header">
-                <div>
-                  <div class="fin-panel-title">Feedback &amp; Revisions</div>
-                  <div class="fin-panel-subtitle">Reviewer discussion and revision instructions</div>
-                </div>
-                <span class="fin-badge fin-badge-info" style="font-size: 0.74rem;">
-                  ${versionComments.length} note${versionComments.length === 1 ? '' : 's'} on V${currentVersion ? currentVersion.version_number : 1}
-                </span>
-              </div>
-
-              <!-- Comments Thread -->
-              <div style="display: flex; flex-direction: column; gap: 8px; max-height: 280px; overflow-y: auto; margin-bottom: 12px;">
-                ${versionComments.length > 0 ? versionComments.map(c => `
-                  <div style="background: ${c.status === 'resolved' ? '#f0fdf4' : '#f8fafc'}; border: 1px solid ${c.status === 'resolved' ? '#bbf7d0' : '#e2e8f0'}; border-radius: 8px; padding: 10px 12px; font-size: 0.82rem;">
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
-                      <span style="font-weight: 700; color: #0f172a;">${c.author_name || c.user_name || 'Reviewer'} (${c.author_role || 'Lead'})</span>
-                      <div style="display: flex; align-items: center; gap: 6px;">
-                        <button type="button" class="btn-toggle-resolve" data-comment-id="${c.id}" style="background: none; border: 1px solid ${c.status === 'resolved' ? '#10b981' : '#cbd5e1'}; color: ${c.status === 'resolved' ? '#166534' : '#64748b'}; border-radius: 4px; padding: 1px 6px; font-size: 0.68rem; font-weight: 700; cursor: pointer;">
-                          ${c.status === 'resolved' ? '✓ Resolved' : 'Mark Resolved'}
-                        </button>
-                      </div>
-                    </div>
-                    <div style="color: #334155; line-height: 1.45; white-space: pre-wrap;">${c.comment}</div>
-                  </div>
-                `).join('') : `
-                  <div style="font-size: 0.82rem; color: #94a3b8; font-style: italic; text-align: center; padding: 20px;">
-                    No feedback comments on Version V${currentVersion ? currentVersion.version_number : 1}.
-                  </div>
-                `}
-              </div>
-
-              <!-- Reply / Work Note Form -->
-              <form id="form-add-comment" style="display: flex; gap: 8px;">
-                <input type="text" id="input-new-comment" class="fin-input" placeholder="Add reply or clarification on this version..." style="flex: 1; font-size: 0.82rem;" required />
-                <button type="submit" class="fin-btn primary sm" style="white-space: nowrap;">Send</button>
-              </form>
-            </div>
-
-          </div>
+        <!-- Studio 4-Tab Navigation -->
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <button type="button" class="fin-btn sm studio-tab-btn" data-tab="overview" style="${tabBtnStyle('overview')} border-radius: 8px; font-weight: 700;">Overview &amp; Brief</button>
+          <button type="button" class="fin-btn sm studio-tab-btn" data-tab="brandkit" style="${tabBtnStyle('brandkit')} border-radius: 8px; font-weight: 700;">Brand Kit</button>
+          <button type="button" class="fin-btn sm studio-tab-btn" data-tab="deliverables" style="${tabBtnStyle('deliverables')} border-radius: 8px; font-weight: 700;">Deliverables &amp; Feedback (${versions.length})</button>
+          <button type="button" class="fin-btn sm studio-tab-btn" data-tab="history" style="${tabBtnStyle('history')} border-radius: 8px; font-weight: 700;">Activity History (${history.length})</button>
         </div>
 
+        <!-- Active Tab Content -->
+        <div>
+          ${activeStudioTab === 'overview' ? overviewBriefTabHtml : activeStudioTab === 'brandkit' ? brandKitTabHtml : activeStudioTab === 'history' ? historyTabHtml : deliverablesTabHtml}
+        </div>
       </div>
     `;
   }
@@ -1008,9 +1013,12 @@ export async function StudentDesign(route, router) {
                         </td>
                         <td>
                           <div style="font-weight: 700; color: #0f172a; font-size: 0.9rem;">${t.title}</div>
-                          <div style="display: flex; align-items: center; gap: 6px; margin-top: 3px; font-size: 0.74rem; color: #64748b;">
+                          <div style="display: flex; align-items: center; gap: 6px; margin-top: 3px; font-size: 0.74rem; color: #64748b; flex-wrap: wrap;">
                             <span style="background: #f1f5f9; padding: 2px 6px; border-radius: 4px; font-weight: 600; text-transform: capitalize;">${(t.work_type || 'design').replace('_', ' ')}</span>
                             <span>Requester: <strong>${t.requester_name} (${t.requesting_division})</strong></span>
+                          </div>
+                          <div style="margin-top: 4px;">
+                            ${renderProjectBadge(t, { compact: true })}
                           </div>
                         </td>
                         <td>
@@ -1031,7 +1039,7 @@ export async function StudentDesign(route, router) {
                           <span class="fin-badge ${statusBadgeClass}" style="font-size: 0.74rem;">
                             ${t.status}
                           </span>
-                          <div style="font-size: 0.7rem; color: #64748b; margin-top: 2px;">Ball: ${t.ball_is_with || 'Designer'}</div>
+                          <div style="font-size: 0.7rem; color: #64748b; margin-top: 2px;">Next Action: ${t.ball_is_with || 'Designer'}</div>
                         </td>
                         <td style="text-align: right; padding-right: 18px;">
                           <button type="button" class="fin-btn outline sm btn-open-ticket" data-id="${t.id}" style="font-size: 0.76rem; font-weight: 700;">
@@ -1161,11 +1169,37 @@ export async function StudentDesign(route, router) {
 
   // Bind Events for Dedicated Ticket Workspace View
   function bindStudioEvents() {
+    // Studio Tabs
+    container.querySelectorAll('.studio-tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        activeStudioTab = btn.getAttribute('data-tab') || 'deliverables';
+        render();
+      });
+    });
+
+    container.querySelectorAll('.btn-goto-overview').forEach(btn => {
+      btn.addEventListener('click', () => {
+        activeStudioTab = 'overview';
+        render();
+      });
+    });
+
+    container.querySelectorAll('.btn-goto-brandkit').forEach(btn => {
+      btn.addEventListener('click', () => {
+        activeStudioTab = 'brandkit';
+        render();
+      });
+    });
+
+    // Brand Asset Visual Gallery Preview Modal & Download All
+    wireBrandAssetGallery(container);
+
     // Back link
     container.querySelector('#btn-back-to-ticket-list')?.addEventListener('click', () => {
       selectedTicketId = null;
       activeTicketDetail = null;
       selectedUploadFile = null;
+      activeStudioTab = 'deliverables';
       render();
       window.scrollTo({ top: 0, behavior: 'smooth' });
     });
@@ -1195,15 +1229,18 @@ export async function StudentDesign(route, router) {
       });
     });
 
-    // Zoom preview image
+    // Zoom preview image (viewport-fitted containment)
     const triggerZoom = () => {
       const img = container.querySelector('#student-preview-img');
       if (img && img.src) {
         Swal.fire({
-          imageUrl: img.src,
-          imageAlt: 'Deliverable Preview',
-          width: '90vw',
-          padding: '1em',
+          html: `
+            <div style="display:flex; align-items:center; justify-content:center; width:100%; max-height:84vh; overflow:hidden;">
+              <img src="${img.src}" alt="Deliverable Preview" style="max-width:100%; max-height:82vh; width:auto; height:auto; object-fit:contain; border-radius:8px; display:block;" />
+            </div>
+          `,
+          width: 'min(94vw, 1200px)',
+          padding: '1rem',
           showConfirmButton: false,
           showCloseButton: true,
           background: '#0f172a'

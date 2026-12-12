@@ -1375,7 +1375,7 @@ class StudentController extends Controller
         }
 
         if ((int) $task->assigned_to !== (int) $studentId) {
-            return response()->json(['error' => 'Forbidden: You can only update GitHub links for tasks assigned to you.'], 403);
+            return response()->json(['error' => 'Forbidden: You can only update tasks assigned to you.'], 403);
         }
 
         $githubRepoId = $request->input('github_repository_id');
@@ -2402,7 +2402,7 @@ class StudentController extends Controller
         }
 
         if ((int) $task->assigned_to !== (int) $studentId) {
-            return response()->json(['error' => 'Forbidden: You can only update GitHub links for tasks assigned to you.'], 403);
+            return response()->json(['error' => 'Forbidden: You can only update tasks assigned to you.'], 403);
         }
 
         $isStudentOnProject = DB::table('project_student')
@@ -2928,6 +2928,35 @@ class StudentController extends Controller
      * Retrieve Design tickets assigned to the authenticated student
      * Enforces student-level access scoping, status/priority filtering, search, sorting and pagination
      */
+    /**
+     * Normalize ERP/external/general project linkage metadata for a student design ticket.
+     */
+    private function enrichDesignTicketProjectMetadata(object $item, array $assignedProjectIds, bool $canViewAssignedProjects): object
+    {
+        $fields = is_array($item->type_specific_fields ?? null)
+            ? $item->type_specific_fields
+            : (json_decode($item->type_specific_fields ?? '{}', true) ?: []);
+
+        if (!empty($item->project_id) && !empty($item->project_title)) {
+            $relationType = 'erp';
+        } elseif (($fields['project_relation_type'] ?? null) === 'external' || !empty($fields['external_project_name'])) {
+            $relationType = 'external';
+        } elseif (($fields['project_relation_type'] ?? null) === 'general' || !empty($fields['project_relation_notes'])) {
+            $relationType = 'general';
+        } else {
+            $relationType = 'none';
+        }
+
+        $item->project_relation_type = $relationType;
+        $item->external_project_name = $relationType === 'external' ? ($fields['external_project_name'] ?? null) : null;
+        $item->project_relation_notes = $relationType === 'general' ? ($fields['project_relation_notes'] ?? null) : null;
+        $item->can_view_project = $relationType === 'erp'
+            && $canViewAssignedProjects
+            && in_array((int) $item->project_id, $assignedProjectIds, true);
+
+        return $item;
+    }
+
     public function getDesignTickets(Request $request)
     {
         $studentId = $this->getStudentId($request);
@@ -2964,10 +2993,13 @@ class StudentController extends Controller
                 'design_tickets.estimated_hours',
                 'design_tickets.actual_hours_logged',
                 'design_tickets.revision_count',
+                'design_tickets.project_id',
+                'design_tickets.type_specific_fields',
                 'design_tickets.created_at',
                 'requesters.name as requester_name',
                 'requesters.email as requester_email',
                 'projects.title as project_title',
+                'projects.client_name as project_client_name',
                 'design_versions.version_number as current_version_number',
                 'design_versions.file_url as current_preview_url'
             );
@@ -3007,10 +3039,29 @@ class StudentController extends Controller
         $perPage = max(1, min(50, (int)$request->input('per_page', 10)));
         $paginator = $query->paginate($perPage);
 
+        $assignedProjectIds = DB::table('project_student')
+            ->where('student_id', $studentId)
+            ->pluck('project_id')
+            ->map(fn ($pid) => (int) $pid)
+            ->all();
+        $user = $request->user() ?? $request->attributes->get('auth_user');
+        $canViewAssignedProjects = $user && (
+            $user->hasPermission('project.view_assigned')
+            || $user->hasPermission('view-projects')
+            || $user->hasPermission('project.view_global')
+            || $user->hasPermission('system.admin')
+        );
+
+        $items = collect($paginator->items())->map(function ($item) use ($assignedProjectIds, $canViewAssignedProjects) {
+            $this->enrichDesignTicketProjectMetadata($item, $assignedProjectIds, $canViewAssignedProjects);
+            unset($item->type_specific_fields);
+            return $item;
+        })->all();
+
         return response()->json([
             'status' => 'success',
             'has_design_access' => true,
-            'data' => $paginator->items(),
+            'data' => $items,
             'pagination' => [
                 'total' => $paginator->total(),
                 'current_page' => $paginator->currentPage(),
@@ -3036,6 +3087,7 @@ class StudentController extends Controller
 
         $ticket = DB::table('design_tickets')
             ->leftJoin('users as requesters', 'design_tickets.requester_id', '=', 'requesters.id')
+            ->leftJoin('users as assignees', 'design_tickets.assigned_to', '=', 'assignees.id')
             ->leftJoin('projects', 'design_tickets.project_id', '=', 'projects.id')
             ->where('design_tickets.id', $id)
             ->where('design_tickets.assigned_to', $studentId)
@@ -3043,7 +3095,9 @@ class StudentController extends Controller
                 'design_tickets.*',
                 'requesters.name as requester_name',
                 'requesters.email as requester_email',
-                'projects.title as project_title'
+                'assignees.name as assigned_to_name',
+                'projects.title as project_title',
+                'projects.client_name as project_client_name'
             )
             ->first();
 
@@ -3055,6 +3109,20 @@ class StudentController extends Controller
         $ticket->type_specific_fields = json_decode($ticket->type_specific_fields ?? '{}', true);
         $ticket->attachments = json_decode($ticket->attachments ?? '[]', true);
         $ticket->collaborators = json_decode($ticket->collaborators ?? '[]', true);
+
+        $assignedProjectIds = DB::table('project_student')
+            ->where('student_id', $studentId)
+            ->pluck('project_id')
+            ->map(fn ($pid) => (int) $pid)
+            ->all();
+        $user = $request->user() ?? $request->attributes->get('auth_user');
+        $canViewAssignedProjects = $user && (
+            $user->hasPermission('project.view_assigned')
+            || $user->hasPermission('view-projects')
+            || $user->hasPermission('project.view_global')
+            || $user->hasPermission('system.admin')
+        );
+        $this->enrichDesignTicketProjectMetadata($ticket, $assignedProjectIds, $canViewAssignedProjects);
 
         // Fetch Versions
         $versions = DB::table('design_versions')
@@ -3107,13 +3175,24 @@ class StudentController extends Controller
             ->orderBy('design_audit_logs.created_at', 'desc')
             ->get();
 
+        // Fetch recorded work logs for this ticket (preserving historical actual_hours_logged baseline)
+        $workLogs = DB::table('design_work_logs')
+            ->leftJoin('users', 'design_work_logs.user_id', '=', 'users.id')
+            ->where('design_work_logs.ticket_id', $id)
+            ->select('design_work_logs.*', 'users.name as actor_name')
+            ->orderBy('design_work_logs.work_date', 'desc')
+            ->orderBy('design_work_logs.id', 'desc')
+            ->get();
+
         return response()->json([
             'status' => 'success',
             'ticket' => $ticket,
             'versions' => $versions,
             'comments' => $comments,
             'brand_kit' => $brandKit,
+            'brandKit' => $brandKit,
             'history' => $history,
+            'workLogs' => $workLogs,
         ]);
     }
 
@@ -3371,6 +3450,10 @@ class StudentController extends Controller
             return response()->json(['error' => 'Unauthorized'], 401);
         }
 
+        if (!$this->hasActiveDesignMembership((int) $studentId)) {
+            return response()->json(['error' => 'Forbidden: Active Design membership required'], 403);
+        }
+
         $ticket = DB::table('design_tickets')
             ->where('id', $ticketId)
             ->where('assigned_to', $studentId)
@@ -3380,7 +3463,7 @@ class StudentController extends Controller
             return response()->json(['error' => 'Ticket not found or unauthorized.'], 404);
         }
 
-        DB::table('design_comments')
+        $updated = DB::table('design_comments')
             ->where('id', $commentId)
             ->where('ticket_id', $ticketId)
             ->update([
@@ -3388,6 +3471,10 @@ class StudentController extends Controller
                 'resolved_by' => $studentId,
                 'resolved_at' => now()
             ]);
+
+        if (!$updated) {
+            return response()->json(['error' => 'Comment not found'], 404);
+        }
 
         return response()->json([
             'status' => 'success',

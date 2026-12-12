@@ -461,4 +461,78 @@ class StudentAuthorizationTest extends TestCase
             DB::table('users')->whereIn('id', [$studentId, $otherStudentId])->delete();
         }
     }
+
+    public function test_view_dashboard_alone_does_not_grant_student_portal_access(): void
+    {
+        [, $token] = $this->createUserAndLogin('student', json_encode(['view-dashboard']));
+
+        $this->withHeaders(['Authorization' => 'Bearer ' . $token])
+            ->getJson('/api/student/dashboard')
+            ->assertStatus(403);
+        $this->withHeaders(['Authorization' => 'Bearer ' . $token])
+            ->getJson('/api/student/profile')
+            ->assertStatus(403);
+    }
+
+    public function test_resolve_design_ticket_comment_enforces_active_design_membership_and_ownership(): void
+    {
+        [$designerId, $designerToken] = $this->createUserAndLogin('student', null);
+        [$otherDesignerId, $otherToken] = $this->createUserAndLogin('student', null);
+
+        $profileId = DB::table('design_user_profiles')->insertGetId([
+            'user_id' => $designerId,
+            'is_active' => false,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $ticketId = DB::table('design_tickets')->insertGetId([
+            'ticket_number' => 'DSN-3F-' . random_int(1000, 9999),
+            'title' => 'Phase 3F Design Ticket',
+            'work_type' => 'poster',
+            'requesting_division' => 'RLabZ',
+            'required_by' => now()->addDays(5),
+            'requester_id' => $otherDesignerId,
+            'assigned_to' => $designerId,
+            'status' => 'In Progress',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $commentId = DB::table('design_comments')->insertGetId([
+            'ticket_id' => $ticketId,
+            'user_id' => $otherDesignerId,
+            'comment' => 'Check margin',
+            'status' => 'open',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        try {
+            // Inactive design membership is denied 403
+            $this->withHeaders(['Authorization' => 'Bearer ' . $designerToken])
+                ->patchJson("/api/student/design-tickets/{$ticketId}/comments/{$commentId}/resolve")
+                ->assertStatus(403);
+
+            // Activate membership -> other student still denied (403), assigned designer missing comment 404, own comment 200
+            DB::table('design_user_profiles')->where('id', $profileId)->update(['is_active' => true]);
+
+            $this->withHeaders(['Authorization' => 'Bearer ' . $otherToken])
+                ->patchJson("/api/student/design-tickets/{$ticketId}/comments/{$commentId}/resolve")
+                ->assertStatus(403);
+
+            $this->withHeaders(['Authorization' => 'Bearer ' . $designerToken])
+                ->patchJson("/api/student/design-tickets/{$ticketId}/comments/99999999/resolve")
+                ->assertStatus(404);
+
+            $this->withHeaders(['Authorization' => 'Bearer ' . $designerToken])
+                ->patchJson("/api/student/design-tickets/{$ticketId}/comments/{$commentId}/resolve")
+                ->assertStatus(200)
+                ->assertJsonPath('status', 'success');
+        } finally {
+            DB::table('design_comments')->where('id', $commentId)->delete();
+            DB::table('design_tickets')->where('id', $ticketId)->delete();
+            DB::table('design_user_profiles')->where('id', $profileId)->delete();
+        }
+    }
 }
