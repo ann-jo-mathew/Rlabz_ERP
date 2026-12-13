@@ -1,5 +1,6 @@
 import { financeService } from '../services/FinanceService.js';
 import { updateFinanceSidebar } from '../layouts/FinanceLayout.js';
+import { useAuthStore } from '../../../core/stores/auth.js';
 import html2pdf from 'html2pdf.js';
 import { renderPagination, setupPaginationListeners } from '../utils/pagination.js';
 
@@ -7,6 +8,46 @@ export async function InvoicesBills(route, router) {
   const container = document.createElement('div');
   container.className = 'finance-module animate-fade-in';
   setTimeout(updateFinanceSidebar, 0);
+
+  const authStore = useAuthStore();
+  const userRole = (authStore.role || '').toLowerCase();
+  const rawPerms = authStore.user?.permissions;
+  const permsConfigured = authStore.user && Object.prototype.hasOwnProperty.call(authStore.user, 'permissions_configured')
+    ? Boolean(authStore.user.permissions_configured)
+    : (rawPerms !== undefined && rawPerms !== null);
+  const perms = Array.isArray(rawPerms) ? rawPerms : [];
+  const canWriteFinance = !['student', 'faculty'].includes(userRole) && (
+    permsConfigured
+      ? (perms.includes('view-finance') || perms.includes('system.admin'))
+      : ['finance', 'admin'].includes(userRole)
+  );
+
+  const esc = (str) => String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+  const getInvoiceDisplayMeta = (inv) => {
+    const isExternalDesign = inv.billing_type === 'external_design'
+      || (!inv.project_finance_id && (inv.design_ticket_id || inv.external_client_name));
+    const proj = inv.project_finance?.project || {};
+    const ticket = inv.design_ticket || null;
+    const ticketDisplay = ticket
+      ? `${ticket.ticket_number}${ticket.title ? ` — ${ticket.title}` : ''}`
+      : (inv.design_ticket_id ? `Design Ticket #${inv.design_ticket_id}` : 'External Design');
+
+    return {
+      isExternalDesign,
+      proj,
+      ticket,
+      ticketDisplay,
+      sourcePrimary: isExternalDesign ? (ticket?.ticket_number || 'External Design') : (proj.title || 'Unknown'),
+      sourceSecondary: isExternalDesign ? (ticket?.title || ticket?.external_project_name || '') : '',
+      clientName: isExternalDesign ? (inv.external_client_name || '-') : (proj.client_name || '-')
+    };
+  };
 
   const fmt = (n) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
   const fmtDate = (d) => {
@@ -65,16 +106,17 @@ export async function InvoicesBills(route, router) {
     const grandTotal = inv.grand_total || 0;
     const collected = inv.total_paid || 0;
     const outstanding = inv.pending_amount || 0;
-    const proj = inv.project_finance?.project || {};
+    const meta = getInvoiceDisplayMeta(inv);
+    const proj = meta.proj;
 
     const items = (inv.items && inv.items.length > 0)
       ? inv.items
-      : [{ description: inv.description || 'Project Development Services', rate: amountBeforeGst, quantity: 1, amount: amountBeforeGst }];
+      : [{ description: inv.description || (meta.isExternalDesign ? 'External Design Services' : 'Project Development Services'), rate: amountBeforeGst, quantity: 1, amount: amountBeforeGst }];
 
     const itemsHtml = items.map((item, idx) => `
       <tr>
         <td style="padding:8px 10px; border-bottom:1px solid var(--border-subtle); font-size:11px; text-align:center; color:#555;">${idx + 1}</td>
-        <td style="padding:8px 10px; border-bottom:1px solid var(--border-subtle); font-size:12px; font-weight:600; color:#1e293b;">${item.description || '-'}</td>
+        <td style="padding:8px 10px; border-bottom:1px solid var(--border-subtle); font-size:12px; font-weight:600; color:#1e293b;">${esc(item.description || '-')}</td>
         <td style="padding:8px 10px; border-bottom:1px solid var(--border-subtle); font-size:12px; text-align:right;">${fmt(item.rate)}</td>
         <td style="padding:8px 10px; border-bottom:1px solid var(--border-subtle); font-size:12px; text-align:center;">${item.quantity}</td>
         <td style="padding:8px 10px; border-bottom:1px solid var(--border-subtle); font-size:12px; text-align:right; font-weight:700;">${fmt(item.amount)}</td>
@@ -204,11 +246,11 @@ export async function InvoicesBills(route, router) {
             </td>
             <td style="vertical-align:top; width:50%; padding-left:12px;">
               <div style="font-size:9px; text-transform:uppercase; color:var(--text-muted); letter-spacing:0.08em; font-weight:700; margin-bottom:4px;">BILL TO</div>
-              <div style="font-size:13px; font-weight:700; color:var(--text-primary);">${proj.client_name || 'Client Name N/A'}</div>
+              <div style="font-size:13px; font-weight:700; color:var(--text-primary);">${esc(meta.isExternalDesign ? (inv.external_client_name || 'Client Name N/A') : (proj.client_name || 'Client Name N/A'))}</div>
               <div style="font-size:11px; color:#475569; line-height:1.4; margin-top:2px;">
-                <strong>Project:</strong> ${proj.title || '-'}<br>
-                ${proj.client_email ? `Email: ${proj.client_email}<br>` : ''}
-                ${proj.client_phone ? `Phone: ${proj.client_phone}` : ''}
+                ${meta.isExternalDesign
+                  ? `<strong>Category:</strong> External Design<br><strong>Design Ticket:</strong> ${esc(meta.ticketDisplay)}${meta.ticket?.external_project_name ? `<br><strong>Ref Project:</strong> ${esc(meta.ticket.external_project_name)}` : ''}`
+                  : `<strong>Project:</strong> ${esc(proj.title || '-')}<br>${proj.client_email ? `Email: ${esc(proj.client_email)}<br>` : ''}${proj.client_phone ? `Phone: ${esc(proj.client_phone)}` : ''}`}
               </div>
             </td>
           </tr>
@@ -305,13 +347,20 @@ export async function InvoicesBills(route, router) {
   try {
     let invoices = [];
     let projects = [];
+    let externalDesignTickets = [];
     let currentPage = 1;
     const itemsPerPage = 10;
     const urlParams = new URLSearchParams(window.location.search);
     let statusFilter = (urlParams.get('status') || 'all').toLowerCase();
+    let typeFilter = 'all';
 
     const renderTable = () => {
       const filteredInvoices = invoices.filter(inv => {
+        const meta = getInvoiceDisplayMeta(inv);
+        const matchType = typeFilter === 'all'
+          || (typeFilter === 'external_design' && meta.isExternalDesign)
+          || (typeFilter === 'project' && !meta.isExternalDesign);
+        if (!matchType) return false;
         if (statusFilter === 'pending') return inv.status !== 'Paid';
         if (statusFilter === 'paid') return inv.status === 'Paid';
         return true;
@@ -324,20 +373,25 @@ export async function InvoicesBills(route, router) {
 
       container.innerHTML = `
         <div class="fin-page-header">
-          <div style="display:flex; justify-content:space-between; align-items:center; width: 100%;">
+          <div style="display:flex; justify-content:space-between; align-items:center; width: 100%; flex-wrap:wrap; gap:1rem;">
             <div>
               <h1>Client Invoices & Bills</h1>
-              <p>Manage project billing and generate professional PDFs</p>
+              <p>Manage project &amp; external design billing and generate professional PDFs</p>
             </div>
-            <button class="fin-btn primary" id="create-invoice-btn" style="height: fit-content;">+ Create Invoice</button>
+            ${canWriteFinance ? `<button class="fin-btn primary" id="create-invoice-btn" style="height: fit-content;">+ Create Invoice</button>` : ''}
           </div>
         </div>
 
         <div class="fin-panel">
           <div class="fin-panel-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem;">
             <div class="fin-panel-title">Invoices Ledger ${statusFilter !== 'all' ? `<span class="fin-badge ${statusFilter === 'pending' ? 'warning' : 'success'}" style="margin-left:8px;">${statusFilter === 'pending' ? 'Pending Client Payment' : 'Paid'}</span>` : ''}</div>
-            <div class="fin-filters" style="display:flex; gap:0.5rem; align-items:center;">
-              <select class="fin-input" id="invoices-status-filter" style="width:190px; padding:0.35rem 0.65rem; height:auto;">
+            <div class="fin-filters" style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+              <select class="fin-input" id="invoices-type-filter" style="width:175px; padding:0.35rem 0.65rem; height:auto;">
+                <option value="all" ${typeFilter === 'all' ? 'selected' : ''}>All Billing Types</option>
+                <option value="project" ${typeFilter === 'project' ? 'selected' : ''}>Project Invoices</option>
+                <option value="external_design" ${typeFilter === 'external_design' ? 'selected' : ''}>External Design</option>
+              </select>
+              <select class="fin-input" id="invoices-status-filter" style="width:185px; padding:0.35rem 0.65rem; height:auto;">
                 <option value="all" ${statusFilter === 'all' ? 'selected' : ''}>All Invoices</option>
                 <option value="pending" ${statusFilter === 'pending' ? 'selected' : ''}>Pending / Unpaid</option>
                 <option value="paid" ${statusFilter === 'paid' ? 'selected' : ''}>Paid</option>
@@ -350,7 +404,7 @@ export async function InvoicesBills(route, router) {
                 <tr>
                   <th>Invoice No.</th>
                   <th>Date</th>
-                  <th>Project</th>
+                  <th>Project / Design Ticket</th>
                   <th>Client</th>
                   <th>Amount (Ex. GST)</th>
                   <th>GST</th>
@@ -363,24 +417,30 @@ export async function InvoicesBills(route, router) {
               </thead>
               <tbody>
                 ${paginated.map(inv => {
-        const proj = inv.project_finance?.project || {};
+        const meta = getInvoiceDisplayMeta(inv);
         return `
                   <tr>
-                    <td style="font-family:monospace;font-size:0.8rem;font-weight:700;">${inv.invoice_number || 'INV-NA'}</td>
+                    <td style="font-family:monospace;font-size:0.8rem;font-weight:700;">${esc(inv.invoice_number || 'INV-NA')}</td>
                     <td style="white-space:nowrap;">${fmtDate(inv.invoice_date)}</td>
-                    <td><div style="font-weight:600">${proj.title || 'Unknown'}</div></td>
-                    <td style="color:var(--text-muted)">${proj.client_name || '-'}</td>
+                    <td>
+                      <div style="font-weight:600; display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap;">
+                        <span>${esc(meta.sourcePrimary)}</span>
+                        ${meta.isExternalDesign ? '<span class="fin-badge info" style="font-size:0.68rem;">External Design</span>' : ''}
+                      </div>
+                      ${meta.sourceSecondary ? `<div style="font-size:0.75rem; color:var(--text-muted); margin-top:2px;">${esc(meta.sourceSecondary)}</div>` : ''}
+                    </td>
+                    <td style="color:var(--text-muted)">${esc(meta.clientName)}</td>
                     <td>${fmt(inv.amount_before_gst || 0)}</td>
                     <td>${fmt(inv.gst_amount || 0)}</td>
                     <td style="font-weight:700">${fmt(inv.grand_total || 0)}</td>
                     <td style="color:var(--primary);font-weight:700">${fmt(inv.total_paid || 0)}</td>
                     <td style="color:var(--warning-text);font-weight:700">${fmt(inv.pending_amount || 0)}</td>
-                    <td><span class="fin-badge ${inv.status === 'Paid' ? 'success' : 'warning'}">${inv.status}</span></td>
+                    <td><span class="fin-badge ${inv.status === 'Paid' ? 'success' : 'warning'}">${esc(inv.status)}</span></td>
                     <td>
                       <div style="display:flex; gap:0.5rem">
                         <button class="fin-btn outline sm download-btn" data-id="${inv.id}">PDF</button>
                         ${(inv.client_payments || []).length > 0 ? `<button class="fin-btn outline sm history-btn" data-id="${inv.id}">History</button>` : ''}
-                        ${inv.status !== 'Paid' ? `<button class="fin-btn primary sm pay-btn" data-id="${inv.id}" data-pending="${inv.pending_amount}">Record Pay</button>` : ''}
+                        ${canWriteFinance && inv.status !== 'Paid' ? `<button class="fin-btn primary sm pay-btn" data-id="${inv.id}" data-pending="${inv.pending_amount}">Record Pay</button>` : ''}
                       </div>
                     </td>
                   </tr>
@@ -423,6 +483,15 @@ export async function InvoicesBills(route, router) {
     };
 
     const bindEvents = () => {
+      const typeSelect = container.querySelector('#invoices-type-filter');
+      if (typeSelect) {
+        typeSelect.addEventListener('change', (e) => {
+          typeFilter = e.target.value;
+          currentPage = 1;
+          renderTable();
+        });
+      }
+
       const statusSelect = container.querySelector('#invoices-status-filter');
       if (statusSelect) {
         statusSelect.addEventListener('change', (e) => {
@@ -436,9 +505,12 @@ export async function InvoicesBills(route, router) {
       const createBtn = container.querySelector('#create-invoice-btn');
       if (createBtn) {
         createBtn.addEventListener('click', async () => {
-          if (projects.length === 0) {
-            projects = await financeService.getProjectFinances();
-          }
+          const [projList, ticketList] = await Promise.all([
+            projects.length === 0 ? financeService.getProjectFinances() : Promise.resolve(projects),
+            financeService.getExternalDesignTickets().catch(() => [])
+          ]);
+          projects = projList;
+          externalDesignTickets = ticketList;
 
           const validProjects = projects.filter(p => p.project_finance && p.project_finance.id);
 
@@ -446,34 +518,70 @@ export async function InvoicesBills(route, router) {
           modal.className = 'fin-modal-overlay';
           modal.innerHTML = `
             <div class="fin-modal finance-invoice-modal">
-              <h3 style="margin:0 0 1rem">Create Tax Invoice</h3>
-              
-              <div class="fin-form-group">
-                <label>Project</label>
-                <select class="fin-input" id="ci-project">
-                  <option value="">Select Project</option>
-                  ${(() => {
-                    const LOCKED_STATUSES_INV = ['closed', 'completed', 'cancelled'];
-                    return validProjects.map(p => {
-                      const isStatusLocked = LOCKED_STATUSES_INV.includes(p.status);
-                      const isNoBudget     = !p.budget || parseFloat(p.budget) <= 0;
-                      const isLocked       = isStatusLocked || isNoBudget;
-                      const budgetFmt      = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(p.budget || 0);
-                      const suffix = isLocked
-                        ? (isStatusLocked
-                            ? ` (${p.status.charAt(0).toUpperCase() + p.status.slice(1)} \u2013 Locked)`
-                            : ' (No Approved Budget)')
-                        : ` (Budget: ${budgetFmt})`;
-                      return `<option value="${p.project_finance.id}" data-budget="${p.budget || 0}" ${isLocked ? 'disabled' : ''}>${p.title}${suffix}</option>`;
-                    }).join('');
-                  })()}
-                </select>
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem; margin-bottom:1rem;">
+                <h3 style="margin:0;">Create Tax Invoice</h3>
+                <div class="ci-tab-switcher" role="tablist" style="display:inline-flex; background:var(--bg-main, #f1f5f9); border:1px solid var(--border-color, #cbd5e1); border-radius:8px; padding:3px; gap:4px;">
+                  <button type="button" class="ci-tab-btn" data-tab="project" role="tab" aria-selected="true"
+                    style="border:none; border-radius:6px; padding:6px 14px; font-size:0.82rem; font-weight:700; cursor:pointer; background:var(--primary); color:#ffffff; box-shadow:0 1px 3px rgba(0,0,0,0.12); transition:all 0.15s ease;">
+                    Project
+                  </button>
+                  <button type="button" class="ci-tab-btn" data-tab="external_design" role="tab" aria-selected="false"
+                    style="border:none; border-radius:6px; padding:6px 14px; font-size:0.82rem; font-weight:600; cursor:pointer; background:transparent; color:var(--text-muted); transition:all 0.15s ease;">
+                    External Design
+                  </button>
+                </div>
               </div>
 
-              <div id="ci-billing-caps" class="billing-caps-strip" style="display:none;">
-                <div class="billing-cap-item"><span>Dev Cap:</span><strong id="cap-dev-total">₹0</strong></div>
-                <div class="billing-cap-item"><span>Remaining Dev:</span><strong id="cap-dev-rem">₹0</strong></div>
-                <div class="billing-cap-item"><span>Project Budget:</span><strong id="cap-proj-budget">₹0</strong></div>
+              <!-- TAB 1: PROJECT BILLING -->
+              <div id="ci-project-panel">
+                <div class="fin-form-group">
+                  <label>Project</label>
+                  <select class="fin-input" id="ci-project">
+                    <option value="">Select Project</option>
+                    ${(() => {
+                      const LOCKED_STATUSES_INV = ['closed', 'completed', 'cancelled'];
+                      return validProjects.map(p => {
+                        const isStatusLocked = LOCKED_STATUSES_INV.includes(p.status);
+                        const isNoBudget     = !p.budget || parseFloat(p.budget) <= 0;
+                        const isLocked       = isStatusLocked || isNoBudget;
+                        const budgetFmt      = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(p.budget || 0);
+                        const suffix = isLocked
+                          ? (isStatusLocked
+                              ? ` (${p.status.charAt(0).toUpperCase() + p.status.slice(1)} \u2013 Locked)`
+                              : ' (No Approved Budget)')
+                          : ` (Budget: ${budgetFmt})`;
+                        return `<option value="${p.project_finance.id}" data-budget="${p.budget || 0}" ${isLocked ? 'disabled' : ''}>${esc(p.title)}${suffix}</option>`;
+                      }).join('');
+                    })()}
+                  </select>
+                </div>
+
+                <div id="ci-billing-caps" class="billing-caps-strip" style="display:none;">
+                  <div class="billing-cap-item"><span>Dev Cap:</span><strong id="cap-dev-total">₹0</strong></div>
+                  <div class="billing-cap-item"><span>Remaining Dev:</span><strong id="cap-dev-rem">₹0</strong></div>
+                  <div class="billing-cap-item"><span>Project Budget:</span><strong id="cap-proj-budget">₹0</strong></div>
+                </div>
+              </div>
+
+              <!-- TAB 2: EXTERNAL DESIGN BILLING -->
+              <div id="ci-external-design-panel" style="display:none;">
+                <div class="fin-form-group">
+                  <label>Design Ticket <span style="color:#ef4444">*</span></label>
+                  <select class="fin-input" id="ci-design-ticket">
+                    <option value="">Select Design Ticket</option>
+                    ${(externalDesignTickets || []).map(t => {
+                      const extProj = t.external_project_name ? ` — ${t.external_project_name}` : '';
+                      const typeLabel = t.work_type_label || t.work_type || 'Other';
+                      return `<option value="${t.id}" data-ticket-number="${esc(t.ticket_number)}" data-title="${esc(t.title)}" data-work-type="${esc(t.work_type || '')}" data-work-type-label="${esc(typeLabel)}">${esc(t.ticket_number)} &middot; ${esc(t.title)} (${esc(typeLabel)})${esc(extProj)} [${esc(t.status)}]</option>`;
+                    }).join('')}
+                  </select>
+                  ${externalDesignTickets.length === 0 ? '<div style="font-size:0.75rem; color:#b45309; margin-top:4px;">No standalone design tickets (not linked to an ERP project) were found.</div>' : ''}
+                </div>
+
+                <div class="fin-form-group">
+                  <label>Client Name <span style="color:#ef4444">*</span></label>
+                  <input type="text" class="fin-input" id="ci-external-client" placeholder="Enter external client / billed-to name">
+                </div>
               </div>
 
               <div style="display:flex; gap:1rem;">
@@ -550,6 +658,59 @@ export async function InvoicesBills(route, router) {
           document.body.appendChild(modal);
 
           let currentLimits = null;
+          let activeTab = 'project';
+
+          const projectPanel = modal.querySelector('#ci-project-panel');
+          const externalPanel = modal.querySelector('#ci-external-design-panel');
+          const tabBtns = modal.querySelectorAll('.ci-tab-btn');
+
+          const setActiveTab = (tab) => {
+            activeTab = tab;
+            tabBtns.forEach(b => {
+              const isSelected = b.dataset.tab === tab;
+              b.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+              if (isSelected) {
+                b.style.background = 'var(--primary)';
+                b.style.color = '#ffffff';
+                b.style.fontWeight = '700';
+                b.style.boxShadow = '0 1px 3px rgba(0,0,0,0.12)';
+              } else {
+                b.style.background = 'transparent';
+                b.style.color = 'var(--text-muted)';
+                b.style.fontWeight = '600';
+                b.style.boxShadow = 'none';
+              }
+            });
+
+            if (tab === 'external_design') {
+              projectPanel.style.display = 'none';
+              externalPanel.style.display = 'block';
+              const firstDesc = modal.querySelector('.ci-item-desc');
+              if (firstDesc && (firstDesc.dataset.autoPrefilled === '1' || !firstDesc.value.trim())) {
+                const selectedOpt = modal.querySelector('#ci-design-ticket')?.selectedOptions?.[0];
+                const ticketLabel = (selectedOpt && selectedOpt.value)
+                  ? (selectedOpt.dataset.workTypeLabel || selectedOpt.dataset.workType || 'Other').trim() || 'Other'
+                  : 'External Design Deliverable';
+                firstDesc.value = ticketLabel;
+                firstDesc.dataset.autoPrefilled = '1';
+              }
+            } else {
+              projectPanel.style.display = 'block';
+              externalPanel.style.display = 'none';
+              const firstDesc = modal.querySelector('.ci-item-desc');
+              if (firstDesc && (firstDesc.dataset.autoPrefilled === '1' || !firstDesc.value.trim())) {
+                firstDesc.value = 'Development Charges';
+                firstDesc.dataset.autoPrefilled = '1';
+              }
+            }
+
+            const ciErrorEl = modal.querySelector('#ci-modal-error');
+            if (ciErrorEl) ciErrorEl.style.display = 'none';
+          };
+
+          tabBtns.forEach(b => {
+            b.addEventListener('click', () => setActiveTab(b.dataset.tab));
+          });
 
           const updateCalculations = () => {
             let subtotal = 0;
@@ -571,11 +732,11 @@ export async function InvoicesBills(route, router) {
             modal.querySelector('#ci-calc-total').textContent = fmt(grandTotal);
           };
 
-          const renderRow = (desc = '', rate = 0, qty = 1) => {
+          const renderRow = (desc = '', rate = 0, qty = 1, autoPrefilled = false) => {
             const tr = document.createElement('tr');
             tr.className = 'ci-item-row';
             tr.innerHTML = `
-              <td><input type="text" class="fin-input ci-item-desc" placeholder="e.g. Development Charges, SSL, Custom Fee" value="${desc}"></td>
+              <td><input type="text" class="fin-input ci-item-desc" placeholder="e.g. Development Charges, SSL, Custom Fee" value="${esc(desc)}"></td>
               <td><input type="number" class="fin-input ci-item-rate" step="0.01" min="0" value="${rate}"></td>
               <td><input type="number" class="fin-input ci-item-qty" min="1" value="${qty}"></td>
               <td><input type="text" class="fin-input ci-item-amt" readonly value="${(rate * qty).toFixed(2)}" style="background:#f1f5f9; font-weight:600;"></td>
@@ -584,9 +745,17 @@ export async function InvoicesBills(route, router) {
               </td>
             `;
 
+            const descInput = tr.querySelector('.ci-item-desc');
+            if (autoPrefilled) {
+              descInput.dataset.autoPrefilled = '1';
+            }
+
             tr.querySelector('.ci-item-rate').addEventListener('input', updateCalculations);
             tr.querySelector('.ci-item-qty').addEventListener('input', updateCalculations);
-            tr.querySelector('.ci-item-desc').addEventListener('input', updateCalculations);
+            descInput.addEventListener('input', (e) => {
+              delete e.currentTarget.dataset.autoPrefilled;
+              updateCalculations();
+            });
             tr.querySelector('.ci-item-remove').addEventListener('click', () => {
               const rows = modal.querySelectorAll('.ci-item-row');
               if (rows.length > 1) {
@@ -601,7 +770,7 @@ export async function InvoicesBills(route, router) {
           };
 
           const tbody = modal.querySelector('#ci-items-body');
-          tbody.appendChild(renderRow('Development Charges', 0, 1));
+          tbody.appendChild(renderRow('Development Charges', 0, 1, true));
           updateCalculations();
 
           modal.querySelector('#ci-add-row-btn').addEventListener('click', () => {
@@ -631,17 +800,49 @@ export async function InvoicesBills(route, router) {
             }
           });
 
+          modal.querySelector('#ci-design-ticket')?.addEventListener('change', (e) => {
+            const opt = e.target.selectedOptions?.[0];
+            const firstDesc = modal.querySelector('.ci-item-desc');
+            if (!firstDesc) return;
+            if (firstDesc.dataset.autoPrefilled === '1' || !firstDesc.value.trim()) {
+              if (opt && opt.value) {
+                const typeLabel = (opt.dataset.workTypeLabel || opt.dataset.workType || 'Other').trim() || 'Other';
+                firstDesc.value = typeLabel;
+                firstDesc.dataset.autoPrefilled = '1';
+              } else if (firstDesc.dataset.autoPrefilled === '1') {
+                firstDesc.value = 'External Design Deliverable';
+              }
+            }
+          });
+
           modal.querySelector('#cancel-ci').addEventListener('click', () => modal.remove());
 
           modal.querySelector('#confirm-ci').addEventListener('click', async () => {
             const pfId = modal.querySelector('#ci-project').value;
+            const ticketId = modal.querySelector('#ci-design-ticket')?.value;
+            const externalClient = modal.querySelector('#ci-external-client')?.value.trim();
             const num = modal.querySelector('#ci-number').value.trim();
             const date = modal.querySelector('#ci-date').value;
             const gst = parseFloat(modal.querySelector('#ci-gst').value);
 
-            if (!pfId || !num || !date || isNaN(gst)) {
-              alert('Please fill all required project and invoice fields correctly.');
-              return;
+            if (activeTab === 'project') {
+              if (!pfId || !num || !date || isNaN(gst)) {
+                alert('Please fill all required project and invoice fields correctly.');
+                return;
+              }
+            } else {
+              if (!ticketId) {
+                alert('Please select a Design Ticket for External Design billing.');
+                return;
+              }
+              if (!externalClient) {
+                alert('Please enter the Client Name for External Design billing.');
+                return;
+              }
+              if (!num || !date || isNaN(gst)) {
+                alert('Please fill Invoice Number, Invoice Date, and GST % correctly.');
+                return;
+              }
             }
 
             const rows = modal.querySelectorAll('.ci-item-row');
@@ -681,19 +882,21 @@ export async function InvoicesBills(route, router) {
               return;
             }
 
-            // Guardrail 1: Known Category (Development) limit check
-            if (currentLimits && currentLimits.remaining_dev_billable !== undefined) {
-              if (devItemTotal > currentLimits.remaining_dev_billable) {
-                alert(`Validation Guardrail Failed:\n\nDevelopment charges in this invoice (${fmt(devItemTotal)}) exceed the remaining billable development limit (${fmt(currentLimits.remaining_dev_billable)}) for this project.`);
-                return;
+            if (activeTab === 'project') {
+              // Guardrail 1: Known Category (Development) limit check
+              if (currentLimits && currentLimits.remaining_dev_billable !== undefined) {
+                if (devItemTotal > currentLimits.remaining_dev_billable) {
+                  alert(`Validation Guardrail Failed:\n\nDevelopment charges in this invoice (${fmt(devItemTotal)}) exceed the remaining billable development limit (${fmt(currentLimits.remaining_dev_billable)}) for this project.`);
+                  return;
+                }
               }
-            }
 
-            // Guardrail 2: Overall Project Budget Cap check
-            if (currentLimits && currentLimits.total_project_budget !== undefined && currentLimits.total_project_budget > 0) {
-              if (subtotal > currentLimits.total_project_budget) {
-                alert(`Validation Guardrail Failed:\n\nInvoice subtotal (${fmt(subtotal)}) exceeds total project budget limit (${fmt(currentLimits.total_project_budget)}).`);
-                return;
+              // Guardrail 2: Overall Project Budget Cap check
+              if (currentLimits && currentLimits.total_project_budget !== undefined && currentLimits.total_project_budget > 0) {
+                if (subtotal > currentLimits.total_project_budget) {
+                  alert(`Validation Guardrail Failed:\n\nInvoice subtotal (${fmt(subtotal)}) exceeds total project budget limit (${fmt(currentLimits.total_project_budget)}).`);
+                  return;
+                }
               }
             }
 
@@ -704,15 +907,24 @@ export async function InvoicesBills(route, router) {
               confirmCiBtn.disabled  = true;
               confirmCiBtn.innerHTML = 'Creating\u2026';
 
-              await financeService.createInvoice({
-                project_finance_id: pfId,
+              const payload = {
+                billing_type: activeTab,
                 invoice_number: num,
                 invoice_date: date,
                 due_date: modal.querySelector('#ci-due-date').value || null,
                 gst_percentage: gst,
                 description: modal.querySelector('#ci-desc').value || null,
                 items: items
-              });
+              };
+
+              if (activeTab === 'external_design') {
+                payload.design_ticket_id = Number(ticketId);
+                payload.external_client_name = externalClient;
+              } else {
+                payload.project_finance_id = pfId;
+              }
+
+              await financeService.createInvoice(payload);
               modal.remove();
               await loadInvoices();
             } catch (err) {

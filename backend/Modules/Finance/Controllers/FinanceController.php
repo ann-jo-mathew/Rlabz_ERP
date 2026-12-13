@@ -76,6 +76,8 @@ class FinanceController extends Controller
             ->orderBy('id', 'desc')
             ->paginate($perPage);
 
+        $this->financeService->attachDesignTicketMetadata($paginator->getCollection());
+
         return response()->json([
             'status' => 'success',
             'data' => $paginator->items(),
@@ -88,11 +90,17 @@ class FinanceController extends Controller
         ]);
     }
 
+    public function getExternalDesignTickets()
+    {
+        return response()->json($this->financeService->getExternalDesignTickets());
+    }
+
     public function getTransactions(Request $request)
     {
         $sort = $request->query('sort');
         $projectId = $request->query('project_id') ?: $request->query('projectId');
-        $all = collect($this->financeService->getAllTransactions($sort, $projectId));
+        $designTicketId = $request->query('design_ticket_id') ? (int) $request->query('design_ticket_id') : null;
+        $all = collect($this->financeService->getAllTransactions($sort, $projectId, $designTicketId));
         
         $perPage = (int) $request->query('per_page', 20);
         $page = (int) $request->query('page', 1);
@@ -153,17 +161,17 @@ class FinanceController extends Controller
     public function addProjectFinance(Request $request)
     {
         $validated = $request->validate([
-            'project_id'         => 'required|exists:projects,id',
-            'estimated_cost'     => 'nullable|numeric|min:0',
-            'dev_student'        => 'nullable|numeric|min:0',
-            'dev_faculty'        => 'nullable|numeric|min:0',
-            'dev_rlabz'          => 'nullable|numeric|min:0',
-            'marketing_budget'   => 'nullable|numeric|min:0',
-            'overhead_budget'    => 'nullable|numeric|min:0',
-            'host_ssl'           => 'nullable|numeric|min:0',
-            'host_domain'        => 'nullable|numeric|min:0',
-            'host_api'           => 'nullable|numeric|min:0',
-            'maintenance_support'=> 'nullable|numeric|min:0',
+            'project_id'            => 'required|exists:projects,id',
+            'estimated_cost'        => 'nullable|numeric|min:0',
+            'dev_student'           => 'nullable|numeric|min:0',
+            'dev_faculty'           => 'nullable|numeric|min:0',
+            'dev_rlabz'             => 'nullable|numeric|min:0',
+            'design_payroll_budget' => 'nullable|numeric|min:0',
+            'overhead_budget'       => 'nullable|numeric|min:0',
+            'host_ssl'              => 'nullable|numeric|min:0',
+            'host_domain'           => 'nullable|numeric|min:0',
+            'host_api'              => 'nullable|numeric|min:0',
+            'maintenance_support'   => 'nullable|numeric|min:0',
         ]);
 
         // ── Business Validation: Rule A + Rule B ──────────────────────────────
@@ -192,10 +200,12 @@ class FinanceController extends Controller
               + (float) ($validated['maintenance_support'] ?? 0)
             );
 
+        $designPayrollBudget = (float) ($validated['design_payroll_budget'] ?? 0.00);
+
         $pf = \Modules\Finance\Models\ProjectFinance::create([
             'project_id'               => $validated['project_id'],
             'total_development_amount' => $devTotal,
-            'marketing_budget'         => $validated['marketing_budget'] ?? 0.00,
+            'design_payroll_budget'    => $designPayrollBudget,
             'overhead_budget'          => $overheadBudget,
             'created_by'               => $this->currentUserId($request),
         ]);
@@ -380,25 +390,6 @@ class FinanceController extends Controller
         return response()->json($this->financeService->getDesignBudgetSummary());
     }
 
-    public function addDesignBudget(Request $request)
-    {
-        $validated = $request->validate([
-            'amount_added' => 'required|numeric|min:0.01',
-            'note'         => 'nullable|string|max:255',
-        ]);
-
-        $summary = $this->financeService->addDesignBudget(
-            (float) $validated['amount_added'],
-            $validated['note'] ?? null,
-            $this->currentUserId($request)
-        );
-
-        return response()->json([
-            'message' => 'Design budget topped up successfully.',
-            ...$summary,
-        ], 201);
-    }
-
     public function getDesignRates()
     {
         return response()->json($this->financeService->getDesignRatesWithHistory());
@@ -451,8 +442,50 @@ class FinanceController extends Controller
         ]);
     }
 
-    public function getDesignPayments()
+    public function updateProjectDesignBudget(Request $request, $id)
     {
-        return response()->json($this->financeService->getDesignPayrollSummary());
+        $validated = $request->validate([
+            'design_payroll_budget' => 'required|numeric|min:0',
+        ]);
+
+        $project = Project::findOrFail($id);
+        $check = $this->financeService->validateProjectForFinancialWrite($project);
+        if (!$check['valid']) {
+            return response()->json(['message' => $check['message']], $check['http_status']);
+        }
+
+        $pf = \Modules\Finance\Models\ProjectFinance::where('project_id', $id)->firstOrFail();
+        $newBudget = round((float) $validated['design_payroll_budget'], 2);
+
+        $pf->design_payroll_budget = $newBudget;
+        $pf->save();
+
+        $pool = $this->financeService->getProjectDesignPayrollPool((int) $pf->id, (int) $pf->project_id);
+        $warnings = [];
+
+        if ($newBudget < $pool['consumed_design_payroll']) {
+            $overage = round($pool['consumed_design_payroll'] - $newBudget, 2);
+            $warnings[] = "Updated Design Budget (₹" . number_format($newBudget, 2) . ") is below already paid design payroll (₹" . number_format($pool['consumed_design_payroll'], 2) . ") by ₹" . number_format($overage, 2) . ".";
+        }
+
+        $projectBudget = (float) ($project->budget ?? 0);
+        $totalAllocated = (float) ($pf->total_development_amount ?? 0) + (float) ($pf->overhead_budget ?? 0) + $newBudget;
+        if ($projectBudget > 0 && $totalAllocated > $projectBudget) {
+            $warnings[] = "Combined project allocations (₹" . number_format($totalAllocated, 2) . ") exceed the approved project budget (₹" . number_format($projectBudget, 2) . ").";
+        }
+
+        return response()->json([
+            'message'  => 'Design Budget updated successfully.',
+            'warnings' => $warnings,
+            ...$pool,
+        ]);
+    }
+
+    public function getDesignPayments(Request $request)
+    {
+        $projectId = $request->query('project_id') ? (int) $request->query('project_id') : null;
+        $scope = $request->query('scope') ? (string) $request->query('scope') : null;
+        $designTicketId = $request->query('design_ticket_id') ? (int) $request->query('design_ticket_id') : null;
+        return response()->json($this->financeService->getDesignPayrollSummary($projectId, $scope, $designTicketId));
     }
 }

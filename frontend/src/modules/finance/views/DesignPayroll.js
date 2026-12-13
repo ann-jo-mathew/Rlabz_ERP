@@ -28,6 +28,8 @@ export async function DesignPayroll(route, router) {
 
   let studentsData = [];
   let eligibleDesigners = [];
+  let allProjectsList = [];
+  let externalDesignPools = [];
   let budgetState = { total_allocated: 0, total_paid: 0, remaining_budget: 0, history: [] };
   let ratesState = [];
   let rateHistory = [];
@@ -49,7 +51,7 @@ export async function DesignPayroll(route, router) {
     const isLowBudget = !isDepleted && ((totalAllocated > 0 && remainingBudget <= totalAllocated * 0.2) || remainingBudget < 1000);
     const remainingCardClass = isDepleted ? 'danger' : (isLowBudget ? 'warning' : 'dark-green');
     const remainingSub = isDepleted
-      ? (totalAllocated === 0 ? 'No budget allocated yet — Top up to fund payouts' : 'Budget depleted — Top up recommended')
+      ? (totalAllocated === 0 ? 'No studio budget allocated yet' : 'Studio design budget depleted')
       : (isLowBudget ? 'Low budget alert — approaching ₹0' : 'Available studio design pool');
 
     kpiStrip.innerHTML = `
@@ -185,13 +187,16 @@ export async function DesignPayroll(route, router) {
   // ─── Data Loader ───────────────────────────────────────────────
   const loadData = async () => {
     try {
-      const [payrollRes, ratesRes] = await Promise.all([
+      const [payrollRes, ratesRes, projectsRes] = await Promise.all([
         financeService.getDesignPayments(),
-        financeService.getDesignRates()
+        financeService.getDesignRates(),
+        financeService.getProjectFinances().catch(() => [])
       ]);
 
       studentsData = payrollRes.students || [];
       eligibleDesigners = payrollRes.eligible_designers || [];
+      allProjectsList = projectsRes || [];
+      externalDesignPools = payrollRes.external_design_pools || [];
       budgetState = payrollRes.budget || { total_allocated: 0, total_paid: 0, remaining_budget: 0, history: [] };
       ratesState = ratesRes.rates || payrollRes.rates || [];
       rateHistory = ratesRes.history || [];
@@ -206,133 +211,7 @@ export async function DesignPayroll(route, router) {
     }
   };
 
-  // ─── Modal 1: Add / Top Up Design Budget + History ─────────────
-  const openBudgetModal = (onBudgetUpdated = null) => {
-    const modal = document.createElement('div');
-    modal.className = 'fin-modal-overlay';
-
-    const renderBudgetHistoryRows = (list) => {
-      if (!list || !list.length) {
-        return '<tr><td colspan="5" style="text-align:center;color:var(--text-muted)">No budget allocations recorded yet</td></tr>';
-      }
-      return list.map(h => `
-        <tr>
-          <td style="white-space:nowrap;">${fmtDateTime(h.created_at)}</td>
-          <td style="font-weight:700; color:var(--primary);">+${fmt(h.amount_added)}</td>
-          <td>${fmt(h.previous_total)}</td>
-          <td style="font-weight:600;">${fmt(h.new_total)}</td>
-          <td>
-            <div style="font-size:0.78rem;">${esc(h.note || '—')}</div>
-            <div style="font-size:0.7rem; color:var(--text-muted);">By ${esc(h.created_by_name || 'Finance Admin')}</div>
-          </td>
-        </tr>
-      `).join('');
-    };
-
-    const renderPoolSummaryBox = () => {
-      const rem = Number(budgetState.remaining_budget || 0);
-      const remColor = rem <= 0 ? '#dc2626' : 'var(--primary)';
-      return `
-        <div style="background:#f8fafb; border:1px solid var(--border-subtle, #e2e8f0); border-radius:8px; padding:0.9rem 1rem; margin-bottom:1rem; font-size:0.84rem;">
-          <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
-            <span style="color:var(--text-muted);">Total Allocated:</span>
-            <strong>${fmt(budgetState.total_allocated)}</strong>
-          </div>
-          <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
-            <span style="color:var(--text-muted);">Total Paid Out:</span>
-            <span style="color:#ef4444; font-weight:600;">${fmt(budgetState.total_paid)}</span>
-          </div>
-          <div style="display:flex; justify-content:space-between; border-top:1px solid var(--border-subtle, #e2e8f0); padding-top:6px; margin-top:6px;">
-            <span style="font-weight:600;">Remaining Budget:</span>
-            <strong style="color:${remColor}; font-size:1rem;">${fmt(rem)}</strong>
-          </div>
-        </div>
-      `;
-    };
-
-    modal.innerHTML = `
-      <div class="fin-modal" style="max-width:900px; width:92%; max-height:90vh; overflow-y:auto;">
-        <h3 style="margin:0 0 1rem">Global Design Budget Pool</h3>
-        <div style="display:flex; gap:1.5rem; flex-wrap:wrap;">
-          <div style="flex:1; min-width:250px;">
-            <div id="modal-budget-summary">${renderPoolSummaryBox()}</div>
-            <div class="fin-form-group">
-              <label>Amount to Add (₹)</label>
-              <input type="number" class="fin-input" id="budget-amount-added" placeholder="e.g. 25000" min="1" step="0.01">
-            </div>
-            <div class="fin-form-group">
-              <label>Note / Allocation Reason (Optional)</label>
-              <input type="text" class="fin-input" id="budget-note" placeholder="e.g. Q4 Design Studio Budget Top-Up">
-            </div>
-            <button class="fin-btn primary" id="save-budget-btn" style="width:100%; justify-content:center; margin-top:0.5rem;">Add Funds to Design Budget</button>
-          </div>
-
-          <div style="flex:1.6; min-width:320px;">
-            <div style="font-size:0.85rem; font-weight:600; margin-bottom:0.5rem;">Budget Top-Up History</div>
-            <div class="fin-table-wrap" style="max-height:280px; overflow-y:auto; border:1px solid var(--border-color); border-radius:8px;">
-              <table class="fin-table" style="font-size:0.78rem;">
-                <thead>
-                  <tr>
-                    <th>Date</th>
-                    <th>Added</th>
-                    <th>Previous</th>
-                    <th>New Total</th>
-                    <th>Note / By</th>
-                  </tr>
-                </thead>
-                <tbody id="modal-budget-history-tbody">
-                  ${renderBudgetHistoryRows(budgetState.history)}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-        <div style="margin-top:1.25rem; text-align:right;">
-          <button class="fin-btn outline" id="modal-budget-close">Close</button>
-        </div>
-      </div>
-    `;
-    document.body.appendChild(modal);
-
-    modal.querySelector('#modal-budget-close').addEventListener('click', () => modal.remove());
-    modal.querySelector('#save-budget-btn').addEventListener('click', async () => {
-      const amtVal = parseFloat(modal.querySelector('#budget-amount-added').value);
-      const noteVal = modal.querySelector('#budget-note').value.trim();
-      if (isNaN(amtVal) || amtVal <= 0) {
-        alert('Please enter a positive budget amount.');
-        return;
-      }
-
-      const btn = modal.querySelector('#save-budget-btn');
-      btn.disabled = true;
-      btn.textContent = 'Adding Funds...';
-      try {
-        const res = await financeService.addDesignBudget({
-          amount_added: amtVal,
-          note: noteVal || null
-        });
-        budgetState = {
-          total_allocated: res.total_allocated ?? budgetState.total_allocated,
-          total_paid: res.total_paid ?? budgetState.total_paid,
-          remaining_budget: res.remaining_budget ?? budgetState.remaining_budget,
-          history: res.history || []
-        };
-        modal.querySelector('#modal-budget-summary').innerHTML = renderPoolSummaryBox();
-        modal.querySelector('#modal-budget-history-tbody').innerHTML = renderBudgetHistoryRows(budgetState.history);
-        modal.querySelector('#budget-amount-added').value = '';
-        modal.querySelector('#budget-note').value = '';
-        renderBudgetAndRates();
-        if (typeof onBudgetUpdated === 'function') onBudgetUpdated(budgetState);
-      } catch (e) {
-        alert('Failed to add design budget: ' + e.message);
-      } finally {
-        btn.disabled = false;
-        btn.textContent = 'Add Funds to Design Budget';
-      }
-    });
-  };
-
-  // ─── Modal 2: Manage Deliverable Rates + History ───────────────
+  // ─── Modal 1: Manage Deliverable Rates + History ───────────────
   const openRatesModal = () => {
     const modal = document.createElement('div');
     modal.className = 'fin-modal-overlay';
@@ -468,10 +347,92 @@ export async function DesignPayroll(route, router) {
         </div>
       `;
 
+    const getSourceRecordForStudentId = (sid) => {
+      if (!allowSelectStudent) return studentRecord;
+      return studentsData.find(s => Number(s.student_id) === Number(sid))
+        || eligibleDesigners.find(d => Number(d.student_id) === Number(sid))
+        || null;
+    };
+
+    const buildBudgetSourceState = (record) => {
+      const rawSources = Array.isArray(record?.budget_sources) ? record.budget_sources : [];
+      const seen = new Set();
+      const options = [];
+
+      rawSources.forEach(src => {
+        const key = src.value ?? (src.kind === 'project' ? `project:${src.id}` : (src.kind === 'ticket' ? `ticket:${src.id}` : ''));
+        if (seen.has(key)) return;
+        seen.add(key);
+
+        if (src.kind === 'project') {
+          const p = allProjectsList.find(pr => Number(pr.id) === Number(src.id));
+          const title = p?.title || p?.name || src.project_title || `Project #${src.id}`;
+          const ticketSuffix = (src.ticket_numbers && src.ticket_numbers.length > 0)
+            ? ` [${src.ticket_numbers.join(', ')}]`
+            : '';
+          const budgetVal = p?.project_finance?.design_payroll_budget || 0;
+          const lockSuffix = p?.finance_lock?.locked ? ` — ${p.finance_lock.label}` : (!p?.project_finance ? ' — Not Initialized' : '');
+          options.push({
+            value: `project:${src.id}`,
+            label: `${esc(title)}${esc(ticketSuffix)} (Design Budget: ${fmtWhole(budgetVal)}${esc(lockSuffix)})`
+          });
+        } else if (src.kind === 'ticket') {
+          const t = externalDesignPools.find(ep => Number(ep.design_ticket_id) === Number(src.id));
+          const ticketNo = t?.ticket_number || src.ticket_number || `Ticket #${src.id}`;
+          const titlePart = (t?.title || src.title) ? ` — ${esc(t?.title || src.title)}` : '';
+          const clientPart = t?.client_name ? ` &middot; ${esc(t.client_name)}` : '';
+          const collected = fmtWhole(t?.total_collected || 0);
+          const billed = fmtWhole(t?.total_invoiced || 0);
+          options.push({
+            value: `ticket:${src.id}`,
+            label: `${esc(ticketNo)}${titlePart}${clientPart} (Collected: ${collected} / Billed: ${billed})`
+          });
+        } else {
+          const ticketSuffix = (src.ticket_numbers && src.ticket_numbers.length > 0)
+            ? ` [${src.ticket_numbers.join(', ')}]`
+            : '';
+          options.push({
+            value: '',
+            label: `Studio-Wide${esc(ticketSuffix)} (Global Design Budget)`
+          });
+        }
+      });
+
+      let hint = '';
+      if (options.length === 0) {
+        options.push({ value: '', label: 'Studio-Wide (Global Design Budget)' });
+        hint = 'No project or external ticket linked — using Studio-Wide pool.';
+      } else if (options.length === 1) {
+        hint = 'Auto-selected from this student\u2019s design ticket.';
+      } else {
+        hint = `Showing ${options.length} budget sources linked to this student\u2019s tickets.`;
+      }
+
+      return { options, hint };
+    };
+
+    const initialTargetRecord = allowSelectStudent
+      ? getSourceRecordForStudentId(eligibleDesigners?.[0]?.student_id)
+      : studentRecord;
+    const initialSourceState = buildBudgetSourceState(initialTargetRecord);
+
+    const projectSelectorHtml = `
+      <div class="fin-form-group">
+        <label>Budget Source</label>
+        <div class="fin-select-wrap">
+          <select class="fin-input" id="pay-project-select">
+            ${initialSourceState.options.map((opt, idx) => `<option value="${esc(opt.value)}" ${idx === 0 ? 'selected' : ''}>${opt.label}</option>`).join('')}
+          </select>
+        </div>
+        <div id="pay-source-hint" style="font-size:0.74rem; color:var(--text-muted); margin-top:4px;">${esc(initialSourceState.hint)}</div>
+      </div>
+    `;
+
     modal.innerHTML = `
       <div class="fin-modal" style="max-width:520px; width:92%;">
         <h3 style="margin:0 0 0.9rem">${allowSelectStudent ? 'Record Custom Design Payout' : 'Process Design Payment'}</h3>
         ${studentSelectorHtml}
+        ${projectSelectorHtml}
 
         <div id="design-pay-pool-info" style="font-size:0.825rem; color:var(--text-muted); margin-bottom:0.85rem; padding:0.7rem 0.85rem; background:var(--bg-light, #f8fafc); border:1px solid var(--border-subtle, #e2e8f0); border-radius:6px; line-height:1.55;"></div>
 
@@ -499,24 +460,153 @@ export async function DesignPayroll(route, router) {
     `;
     document.body.appendChild(modal);
 
+    const payProjectSelect = modal.querySelector('#pay-project-select');
+    const payStudentSelect = modal.querySelector('#pay-student-select');
+    const paySourceHint = modal.querySelector('#pay-source-hint');
     const payAmountInput = modal.querySelector('#pay-amount');
     const poolInfoEl = modal.querySelector('#design-pay-pool-info');
     const poolWarningEl = modal.querySelector('#design-pay-pool-warning');
 
+    const refreshStudentBudgetSources = () => {
+      if (!payProjectSelect || !allowSelectStudent) return;
+      const rec = getSourceRecordForStudentId(payStudentSelect?.value);
+      const nextState = buildBudgetSourceState(rec);
+      payProjectSelect.innerHTML = nextState.options
+        .map((opt, idx) => `<option value="${esc(opt.value)}" ${idx === 0 ? 'selected' : ''}>${opt.label}</option>`)
+        .join('');
+      if (paySourceHint) paySourceHint.textContent = nextState.hint;
+    };
+
+    const parseSelectedSource = () => {
+      const raw = payProjectSelect?.value || '';
+      if (raw.startsWith('project:')) {
+        return { kind: 'project', id: Number(raw.slice('project:'.length)) };
+      }
+      if (raw.startsWith('ticket:')) {
+        return { kind: 'ticket', id: Number(raw.slice('ticket:'.length)) };
+      }
+      return { kind: 'studio', id: null };
+    };
+
     const updateLiveBudgetPool = () => {
-      const totalAllocated = Number(budgetState.total_allocated || 0);
-      const totalPaid = Number(budgetState.total_paid || 0);
-      const baseRemaining = Number(budgetState.remaining_budget ?? (totalAllocated - totalPaid));
+      const source = parseSelectedSource();
+      const selectedProject = source.kind === 'project'
+        ? allProjectsList.find(p => Number(p.id) === source.id)
+        : null;
+      const selectedTicketPool = source.kind === 'ticket'
+        ? externalDesignPools.find(t => Number(t.design_ticket_id) === source.id)
+        : null;
+
+      const isProjectPool = source.kind === 'project';
+      const isTicketPool = source.kind === 'ticket';
 
       const rawVal = parseFloat(payAmountInput.value);
       const enteredAmount = (!isNaN(rawVal) && rawVal > 0) ? rawVal : 0;
+
+      if (isTicketPool) {
+        const ticketPool = selectedTicketPool || {
+          ticket_number: `Ticket #${source.id}`,
+          total_collected: 0,
+          total_invoiced: 0,
+          total_billed_ex_gst: 0,
+          consumed_payroll: 0,
+          remaining_pool: 0,
+          is_uncollected: false,
+          is_partially_collected: false
+        };
+        const totalCollected = Number(ticketPool.total_collected || 0);
+        const totalInvoiced = Number(ticketPool.total_invoiced || 0);
+        const totalExGst = Number(ticketPool.total_billed_ex_gst || 0);
+        const totalPaid = Number(ticketPool.consumed_payroll || 0);
+        const baseRemaining = Number(ticketPool.remaining_pool ?? (totalCollected - totalPaid));
+        const liveRemaining = baseRemaining - enteredAmount;
+        const newTotal = totalPaid + enteredAmount;
+        const isOver = enteredAmount > 0 && enteredAmount > baseRemaining;
+        const isApproaching = !isOver && enteredAmount > 0 && totalCollected > 0 && (newTotal / totalCollected) >= 0.8;
+        const remainingColor = liveRemaining < 0 ? '#dc2626' : 'var(--primary)';
+        const statusTag = ticketPool.is_uncollected
+          ? '<span class="fin-badge warning" style="font-size:0.68rem; margin-left:6px;">Uncollected</span>'
+          : (ticketPool.is_partially_collected
+              ? '<span class="fin-badge info" style="font-size:0.68rem; margin-left:6px;">Partial Collection</span>'
+              : (totalInvoiced === 0 ? '<span class="fin-badge warning" style="font-size:0.68rem; margin-left:6px;">Not Invoiced Yet</span>' : ''));
+
+        poolInfoEl.innerHTML = `
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px;">
+            <span>External Ticket (${esc(ticketPool.ticket_number)}${ticketPool.client_name ? ` &middot; ${esc(ticketPool.client_name)}` : ''}):</span>
+            <span>${statusTag}</span>
+          </div>
+          <div style="display:flex; justify-content:space-between; margin-bottom:2px;">
+            <span>Billed (Ex. GST / Total Incl. GST):</span>
+            <strong style="color:var(--text-main);">${fmt(totalExGst)} / ${fmt(totalInvoiced)}</strong>
+          </div>
+          <div style="display:flex; justify-content:space-between; margin-bottom:2px;">
+            <span>Collected from Client:</span>
+            <strong style="color:var(--primary);">${fmt(totalCollected)}</strong>
+          </div>
+          <div style="display:flex; justify-content:space-between; margin-bottom:2px;">
+            <span>Already Paid Out:</span>
+            <span style="color:#ef4444; font-weight:600;">${fmt(totalPaid)}</span>
+          </div>
+          <div style="display:flex; justify-content:space-between; border-top:1px solid var(--border-subtle, #e2e8f0); padding-top:4px; margin-top:4px;">
+            <span>Remaining Collected Funds${enteredAmount > 0 ? ' (after payout)' : ''}:</span>
+            <strong style="color:${remainingColor};">${fmt(liveRemaining)}</strong>
+          </div>
+        `;
+
+        if (isOver) {
+          const exceeded = enteredAmount - baseRemaining;
+          let msg = '';
+          if (totalCollected <= 0 && totalInvoiced > 0) {
+            msg = `<strong>&#9888; No Client Payment Collected Yet:</strong> ₹0 has been collected of <strong>${fmt(totalInvoiced)}</strong> invoiced for ${esc(ticketPool.ticket_number)}. Proceeding will exceed collected funds by <strong>${fmt(exceeded)}</strong>.`;
+          } else if (totalCollected <= 0 && totalInvoiced <= 0) {
+            msg = `<strong>&#9888; No External Invoice / Collection Yet:</strong> ${esc(ticketPool.ticket_number)} has ₹0 collected so far. Proceeding will exceed collected funds by <strong>${fmt(exceeded)}</strong>.`;
+          } else if (ticketPool.is_partially_collected) {
+            msg = `<strong>&#9888; Partial Client Collection:</strong> Only <strong>${fmt(totalCollected)}</strong> of <strong>${fmt(totalInvoiced)}</strong> invoiced has been collected for ${esc(ticketPool.ticket_number)}. This payout exceeds currently collected funds by <strong>${fmt(exceeded)}</strong>, though you can still proceed.`;
+          } else {
+            msg = `<strong>&#9888; Exceeds Collected Ticket Funds:</strong> This payout exceeds collected client funds (${fmt(totalCollected)}) for ${esc(ticketPool.ticket_number)} by <strong>${fmt(exceeded)}</strong>. You can still proceed.`;
+          }
+          poolWarningEl.innerHTML = `<div>${msg}</div>`;
+          poolWarningEl.style.display = 'block';
+          payAmountInput.style.borderColor = '#f59e0b';
+        } else if (isApproaching) {
+          const pct = Math.round((newTotal / totalCollected) * 100);
+          poolWarningEl.innerHTML = `<div><strong>&#9888; Approaching Collected Funds Limit:</strong> Utilization will reach <strong>${pct}%</strong> of collected receipts (${fmt(Math.max(0, liveRemaining))} remaining).</div>`;
+          poolWarningEl.style.display = 'block';
+          payAmountInput.style.borderColor = '#f59e0b';
+        } else if (ticketPool.is_partially_collected) {
+          poolWarningEl.innerHTML = `<div><strong>Note (Partial Client Payment):</strong> Client has paid <strong>${fmt(totalCollected)}</strong> out of <strong>${fmt(totalInvoiced)}</strong> invoiced (${fmt(ticketPool.pending_collection)} still pending).</div>`;
+          poolWarningEl.style.display = 'block';
+          payAmountInput.style.borderColor = '';
+        } else {
+          poolWarningEl.style.display = 'none';
+          poolWarningEl.innerHTML = '';
+          payAmountInput.style.borderColor = '';
+        }
+        return;
+      }
+
+      const totalAllocated = isProjectPool
+        ? Number(selectedProject?.project_finance?.design_payroll_budget || 0)
+        : Number(budgetState.total_allocated || 0);
+      const totalPaid = isProjectPool
+        ? Number(selectedProject?.project_finance?.consumed_design_payroll || 0)
+        : Number(budgetState.total_paid || 0);
+      const baseRemaining = isProjectPool
+        ? Number(selectedProject?.project_finance?.remaining_design_payroll_budget ?? (totalAllocated - totalPaid))
+        : Number(budgetState.remaining_budget ?? (totalAllocated - totalPaid));
+
       const liveRemaining = baseRemaining - enteredAmount;
+      const newTotal = totalPaid + enteredAmount;
       const isOver = enteredAmount > 0 && enteredAmount > baseRemaining;
+      const isApproaching = !isOver && enteredAmount > 0 && totalAllocated > 0 && (newTotal / totalAllocated) >= 0.8;
       const remainingColor = liveRemaining < 0 ? '#dc2626' : 'var(--primary)';
+      const poolTitle = isProjectPool
+        ? `Project Design Budget (${esc(selectedProject?.title || `Project #${source.id}`)}):`
+        : 'Global Design Budget Pool:';
 
       poolInfoEl.innerHTML = `
         <div style="display:flex; justify-content:space-between; margin-bottom:2px;">
-          <span>Global Design Budget Pool:</span>
+          <span>${poolTitle}</span>
           <strong style="color:var(--text-main);">${fmt(totalAllocated)}</strong>
         </div>
         <div style="display:flex; justify-content:space-between; margin-bottom:2px;">
@@ -529,25 +619,26 @@ export async function DesignPayroll(route, router) {
         </div>
       `;
 
-      if (isOver) {
-        const exceeded = enteredAmount - baseRemaining;
-        poolWarningEl.innerHTML = `
-          <div>
-            <strong>&#9888; Exceeds Remaining Design Budget:</strong> This payout exceeds the global Design Budget pool by <strong>${fmt(exceeded)}</strong>.
-            You can still proceed with this payout, or top up the Design Budget first.
-          </div>
-          <button type="button" id="shortcut-topup-btn" class="fin-btn outline sm" style="margin-top:0.5rem; background:#fff; border-color:#f59e0b; color:#92400e; font-weight:600;">
-            Top Up Design Budget &rarr;
-          </button>
-        `;
+      if (isProjectPool && selectedProject?.finance_lock?.locked) {
+        poolWarningEl.innerHTML = `<div><strong>&#9888; Project Finance Locked (${esc(selectedProject.finance_lock.label || 'Locked')}):</strong> Write operations on this project are currently restricted by Project Finance rules.</div>`;
         poolWarningEl.style.display = 'block';
         payAmountInput.style.borderColor = '#f59e0b';
-
-        poolWarningEl.querySelector('#shortcut-topup-btn')?.addEventListener('click', () => {
-          openBudgetModal(() => {
-            if (document.body.contains(modal)) updateLiveBudgetPool();
-          });
-        });
+      } else if (isProjectPool && !selectedProject?.project_finance) {
+        poolWarningEl.innerHTML = `<div><strong>&#9888; Project Finance Not Initialized:</strong> Initialize this project in Project Finance to set a Design Budget.</div>`;
+        poolWarningEl.style.display = 'block';
+        payAmountInput.style.borderColor = '#f59e0b';
+      } else if (isOver) {
+        const exceeded = enteredAmount - baseRemaining;
+        poolWarningEl.innerHTML = isProjectPool
+          ? `<div><strong>&#9888; Exceeds Project Design Budget:</strong> This payout exceeds the project's Design Budget by <strong>${fmt(exceeded)}</strong>. You can still proceed or update the Design Budget on Project Finance.</div>`
+          : `<div><strong>&#9888; Exceeds Remaining Design Budget:</strong> This payout exceeds the global Design Budget pool by <strong>${fmt(exceeded)}</strong>. You can still proceed with this payout.</div>`;
+        poolWarningEl.style.display = 'block';
+        payAmountInput.style.borderColor = '#f59e0b';
+      } else if (isApproaching) {
+        const pct = Math.round((newTotal / totalAllocated) * 100);
+        poolWarningEl.innerHTML = `<div><strong>&#9888; Approaching Design Budget:</strong> Utilization will reach <strong>${pct}%</strong> (${fmt(Math.max(0, liveRemaining))} remaining).</div>`;
+        poolWarningEl.style.display = 'block';
+        payAmountInput.style.borderColor = '#f59e0b';
       } else {
         poolWarningEl.style.display = 'none';
         poolWarningEl.innerHTML = '';
@@ -556,6 +647,11 @@ export async function DesignPayroll(route, router) {
     };
 
     updateLiveBudgetPool();
+    payStudentSelect?.addEventListener('change', () => {
+      refreshStudentBudgetSources();
+      updateLiveBudgetPool();
+    });
+    payProjectSelect?.addEventListener('change', updateLiveBudgetPool);
     payAmountInput.addEventListener('input', updateLiveBudgetPool);
     modal.querySelector('#cancel-pay').addEventListener('click', () => modal.remove());
 
@@ -564,6 +660,9 @@ export async function DesignPayroll(route, router) {
       const targetStudentId = allowSelectStudent
         ? modal.querySelector('#pay-student-select')?.value
         : studentRecord?.student_id;
+      const source = parseSelectedSource();
+      const selectedProjectId = source.kind === 'project' ? source.id : null;
+      const selectedTicketId = source.kind === 'ticket' ? source.id : null;
       const amount = parseFloat(payAmountInput.value);
       const payDate = modal.querySelector('#pay-date').value;
       const notes = modal.querySelector('#pay-notes').value.trim();
@@ -587,6 +686,8 @@ export async function DesignPayroll(route, router) {
       try {
         await financeService.recordDesignPayment({
           student_id: Number(targetStudentId),
+          project_id: selectedProjectId,
+          design_ticket_id: selectedTicketId,
           amount,
           payment_date: payDate,
           notes: notes || null
@@ -611,18 +712,24 @@ export async function DesignPayroll(route, router) {
     const modal = document.createElement('div');
     modal.className = 'fin-modal-overlay';
 
-    const rowsHtml = (st.payments || []).map(p => `
+    const rowsHtml = (st.payments || []).map(p => {
+      const sourceLabel = p.project_title
+        ? p.project_title
+        : (p.design_ticket_number ? `External Ticket (${p.design_ticket_number})` : 'Studio-Wide');
+      return `
       <tr>
         <td style="font-family:monospace; color:var(--primary); font-weight:600;">DP-${p.id}</td>
         <td>${fmtDate(p.payment_date)}</td>
+        <td>${esc(sourceLabel)}</td>
         <td style="font-weight:700;">${fmt(p.amount)}</td>
         <td>${esc(p.notes || '—')}</td>
         <td>${esc(p.paid_by_name || 'Finance Admin')}</td>
       </tr>
-    `).join('');
+    `;
+    }).join('');
 
     modal.innerHTML = `
-      <div class="fin-modal" style="max-width:720px; width:92%; max-height:85vh; overflow-y:auto;">
+      <div class="fin-modal" style="max-width:780px; width:92%; max-height:85vh; overflow-y:auto;">
         <h3 style="margin:0 0 0.75rem">Payout History &mdash; ${esc(st.student_name)}</h3>
         <div class="fin-table-wrap">
           <table class="fin-table" style="font-size:0.82rem;">
@@ -630,13 +737,14 @@ export async function DesignPayroll(route, router) {
               <tr>
                 <th>Ref</th>
                 <th>Date</th>
+                <th>Budget Source</th>
                 <th>Amount</th>
                 <th>Notes</th>
                 <th>Recorded By</th>
               </tr>
             </thead>
             <tbody>
-              ${rowsHtml || '<tr><td colspan="5" style="text-align:center;color:var(--text-muted)">No payments recorded</td></tr>'}
+              ${rowsHtml || '<tr><td colspan="6" style="text-align:center;color:var(--text-muted)">No payments recorded</td></tr>'}
             </tbody>
           </table>
         </div>
@@ -685,10 +793,6 @@ export async function DesignPayroll(route, router) {
         <button id="manage-design-rates-btn" class="fin-btn outline">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>
           Manage Deliverable Rates
-        </button>
-        <button id="topup-design-budget-btn" class="fin-btn primary">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-          Add / Top Up Design Budget
         </button>
       </div>
     </div>
@@ -767,7 +871,6 @@ export async function DesignPayroll(route, router) {
     </div>
   `;
 
-  container.querySelector('#topup-design-budget-btn')?.addEventListener('click', () => openBudgetModal());
   container.querySelector('#manage-design-rates-btn')?.addEventListener('click', openRatesModal);
   container.querySelector('#custom-payout-btn')?.addEventListener('click', () => {
     if (!eligibleDesigners || eligibleDesigners.length === 0) {

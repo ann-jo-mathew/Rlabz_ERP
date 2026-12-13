@@ -3,6 +3,7 @@
 namespace Modules\Finance\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Schema;
 use Modules\Project\Models\Project;
 
 class ProjectFinance extends Model
@@ -10,7 +11,7 @@ class ProjectFinance extends Model
     protected $fillable = [
         'project_id',
         'total_development_amount',
-        'marketing_budget',
+        'design_payroll_budget',
         'overhead_budget',
         'created_by',
         'approved_by',
@@ -19,7 +20,7 @@ class ProjectFinance extends Model
     ];
 
     protected $casts = [
-        'marketing_budget' => 'decimal:2',
+        'design_payroll_budget' => 'decimal:2',
         'overhead_budget' => 'decimal:2',
         'total_development_amount' => 'decimal:2',
     ];
@@ -49,9 +50,9 @@ class ProjectFinance extends Model
         return $this->hasMany(MaintenanceSupportCharge::class);
     }
 
-    public function marketingExpenses()
+    public function designPayments()
     {
-        return $this->hasMany(MarketingExpense::class);
+        return $this->hasMany(DesignPayment::class, 'project_id', 'project_id');
     }
 
     public function getTotalInvoicedAttribute()
@@ -88,6 +89,23 @@ class ProjectFinance extends Model
         return max(0, $budget - $this->consumed_overhead);
     }
 
+    public function getConsumedDesignPayrollAttribute()
+    {
+        if (!Schema::hasTable('design_payments') || !Schema::hasColumn('design_payments', 'project_id')) {
+            return 0.0;
+        }
+
+        return (float) \DB::table('design_payments')
+            ->where('project_id', $this->project_id)
+            ->sum('amount');
+    }
+
+    public function getRemainingDesignPayrollBudgetAttribute()
+    {
+        $budget = (float) ($this->design_payroll_budget ?? 0);
+        return round($budget - $this->consumed_design_payroll, 2);
+    }
+
     public function getTotalExpensesAttribute()
     {
         $student = \DB::table('student_payments')
@@ -100,8 +118,6 @@ class ProjectFinance extends Model
             ->where('project_faculty.project_id', $this->project_id)
             ->sum('faculty_payments.amount');
 
-        $marketing = $this->marketingExpenses ? $this->marketingExpenses->sum('amount') : 0;
-
-        return $this->consumed_overhead + $student + $faculty + $marketing;
+        return $this->consumed_overhead + $student + $faculty + $this->consumed_design_payroll;
     }
 }

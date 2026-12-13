@@ -8,6 +8,12 @@ export async function FinancialReports(route, router) {
   setTimeout(updateFinanceSidebar, 0);
 
   const fmt = (n) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
+  const esc = (str) => String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 
   let data = {};
 
@@ -82,44 +88,90 @@ export async function FinancialReports(route, router) {
 
     if (type === 'Transactions') {
       const sort = container.querySelector('#report-transaction-sort').value;
-      data.transactions = await financeService.getTransactions({
+      const txnTypeFilter = container.querySelector('#report-transaction-type')?.value || 'All';
+      const fetched = await financeService.getTransactions({
         sort,
         project_id: projectFilter === 'All' ? '' : projectFilter
       });
+      data.transactions = txnTypeFilter === 'All'
+        ? fetched
+        : fetched.filter(t => t.type === txnTypeFilter);
+    } else if (type === 'DesignPayroll') {
+      data.designPayrollFiltered = await financeService.getDesignPayments(
+        projectFilter === 'All' ? null : projectFilter
+      );
     }
 
     let html = '';
     let hasData = true;
 
     if (type === 'ProjectProfitability') {
-      const filtered = projectFilter === 'All' ? data.projects : data.projects.filter(p => p.id.toString() === projectFilter);
-      if (!filtered.length) { hasData = false; } else {
-        html = `
-          <h3 style="margin:0 0 12px 0;font-size:15px;">Project Profitability Report</h3>
-          <table class="fin-table">
-            <thead><tr>
-              <th>Project</th><th>Billing</th><th>Collected</th><th>Pending from Client</th><th>Expenses</th><th>Project Profit</th>
-            </tr></thead>
-            <tbody>
-              ${filtered.map(p => {
-                const pf = p.project_finance || {};
-                const billing = pf.total_invoiced || 0;
-                const collected = pf.total_collected || 0;
-                const pending = pf.pending_amount || 0;
-                const expenses = pf.total_expenses || 0;
-                const profit = collected - expenses;
-                return `<tr>
-                <td><div style="font-weight:600">${p.title || p.name || 'Unknown'}</div><div style="font-size:0.75rem;color:var(--text-muted)">${p.client_name || '-'}</div></td>
-                <td style="font-weight:600">${fmt(billing)}</td>
-                <td style="color:var(--primary);font-weight:600">${fmt(collected)}</td>
-                <td style="color:#d97706;font-weight:600">${fmt(pending)}</td>
-                <td style="color:#ef4444;font-weight:600">${fmt(expenses)}</td>
-                <td style="font-weight:700;color:${profit >= 0 ? 'var(--primary)' : '#ef4444'}">${fmt(profit)}</td>
-              </tr>`;
-              }).join('')}
-            </tbody>
-          </table>
-        `;
+      if (projectFilter === 'external_design' || projectFilter.startsWith('ticket:')) {
+        const pools = data.externalDesignPools || [];
+        const filteredPools = projectFilter === 'external_design'
+          ? pools
+          : pools.filter(p => String(p.design_ticket_id) === projectFilter.slice('ticket:'.length));
+
+        if (!filteredPools.length) {
+          hasData = false;
+          noResults.querySelector('p').textContent = 'No external design billing or payroll records found for this filter.';
+        } else {
+          html = `
+            <h3 style="margin:0 0 12px 0;font-size:15px;">External Design Profitability Report</h3>
+            <table class="fin-table">
+              <thead><tr>
+                <th>Design Ticket / Client</th><th>Billing (Incl. GST)</th><th>Collected</th><th>Pending from Client</th><th>Design Payroll Expenses</th><th>Net Balance</th>
+              </tr></thead>
+              <tbody>
+                ${filteredPools.map(p => {
+                  const billing = Number(p.total_invoiced || 0);
+                  const collected = Number(p.total_collected || 0);
+                  const pending = Number(p.pending_collection || 0);
+                  const expenses = Number(p.consumed_payroll || 0);
+                  const net = collected - expenses;
+                  return `<tr>
+                    <td><div style="font-weight:600">${esc(p.ticket_number)} — ${esc(p.title)}</div><div style="font-size:0.75rem;color:var(--text-muted)">${esc(p.client_name || 'No external invoice client')}</div></td>
+                    <td style="font-weight:600">${fmt(billing)}</td>
+                    <td style="color:var(--primary);font-weight:600">${fmt(collected)}</td>
+                    <td style="color:#d97706;font-weight:600">${fmt(pending)}</td>
+                    <td style="color:#ef4444;font-weight:600">${fmt(expenses)}</td>
+                    <td style="font-weight:700;color:${net >= 0 ? 'var(--primary)' : '#ef4444'}">${fmt(net)}</td>
+                  </tr>`;
+                }).join('')}
+              </tbody>
+            </table>
+          `;
+        }
+      } else {
+        const filtered = projectFilter === 'All' ? data.projects : data.projects.filter(p => p.id.toString() === projectFilter);
+        if (!filtered.length) { hasData = false; } else {
+          html = `
+            <h3 style="margin:0 0 12px 0;font-size:15px;">Project Profitability Report</h3>
+            <table class="fin-table">
+              <thead><tr>
+                <th>Project</th><th>Billing</th><th>Collected</th><th>Pending from Client</th><th>Expenses</th><th>Project Profit</th>
+              </tr></thead>
+              <tbody>
+                ${filtered.map(p => {
+                  const pf = p.project_finance || {};
+                  const billing = pf.total_invoiced || 0;
+                  const collected = pf.total_collected || 0;
+                  const pending = pf.pending_amount || 0;
+                  const expenses = pf.total_expenses || 0;
+                  const profit = collected - expenses;
+                  return `<tr>
+                  <td><div style="font-weight:600">${esc(p.title || p.name || 'Unknown')}</div><div style="font-size:0.75rem;color:var(--text-muted)">${esc(p.client_name || '-')}</div></td>
+                  <td style="font-weight:600">${fmt(billing)}</td>
+                  <td style="color:var(--primary);font-weight:600">${fmt(collected)}</td>
+                  <td style="color:#d97706;font-weight:600">${fmt(pending)}</td>
+                  <td style="color:#ef4444;font-weight:600">${fmt(expenses)}</td>
+                  <td style="font-weight:700;color:${profit >= 0 ? 'var(--primary)' : '#ef4444'}">${fmt(profit)}</td>
+                </tr>`;
+                }).join('')}
+              </tbody>
+            </table>
+          `;
+        }
       }
     }
     else if (type === 'Payroll') {
@@ -129,11 +181,15 @@ export async function FinancialReports(route, router) {
 
       if (!filtered.length) {
         hasData = false;
-        const noResults = container.querySelector('#no-report-results');
-        if (noResults) {
-          noResults.querySelector('p').textContent = projectFilter !== 'All'
-            ? 'No student payroll records found for this project.'
-            : 'No payroll records found.';
+        const noResultsEl = container.querySelector('#no-report-results');
+        if (noResultsEl) {
+          if (projectFilter === 'external_design' || projectFilter.startsWith('ticket:')) {
+            noResultsEl.querySelector('p').textContent = 'Developer Student Payroll applies to ERP Projects only. Select Design Student Payroll or All Transactions for External Design.';
+          } else {
+            noResultsEl.querySelector('p').textContent = projectFilter !== 'All'
+              ? 'No student payroll records found for this project.'
+              : 'No payroll records found.';
+          }
         }
       } else {
         html = `
@@ -146,14 +202,14 @@ export async function FinancialReports(route, router) {
               ${filtered.map(pr => {
                 const dc = (pr.designation === 'Nova') ? 'nova' : (pr.designation === 'Orbit' ? 'orbit' : 'spark');
                 return `<tr>
-                  <td><div style="font-weight:600">${pr.student_name || 'Student'}</div><div style="font-size:0.75rem;color:var(--text-muted)">ID:${pr.project_student_id || pr.id}</div></td>
-                  <td><span class="fin-badge ${dc}">${pr.designation || 'None'}</span></td>
-                  <td>${pr.project_name || '-'}</td>
+                  <td><div style="font-weight:600">${esc(pr.student_name || 'Student')}</div><div style="font-size:0.75rem;color:var(--text-muted)">ID:${pr.project_student_id || pr.id}</div></td>
+                  <td><span class="fin-badge ${dc}">${esc(pr.designation || 'None')}</span></td>
+                  <td>${esc(pr.project_name || '-')}</td>
                   <td style="font-weight:600">${pr.approved_hours || 0}h</td>
                   <td style="font-size:0.82rem">₹${pr.hourly_rate || 0}/hr</td>
                   <td style="font-weight:700">${fmt(pr.gross_amount || 0)}</td>
                   <td style="color:var(--primary);font-weight:600">${fmt(pr.amount_paid || 0)}</td>
-                  <td><span class="fin-badge ${pr.status === 'Paid' ? 'success' : 'warning'}">${pr.status || 'Pending'}</span></td>
+                  <td><span class="fin-badge ${pr.status === 'Paid' ? 'success' : 'warning'}">${esc(pr.status || 'Pending')}</span></td>
                 </tr>`;
               }).join('')}
             </tbody>
@@ -161,24 +217,81 @@ export async function FinancialReports(route, router) {
         `;
       }
     }
-    else if (type === 'Transactions') {
-      const filtered = data.transactions;
-      if (!filtered.length) { hasData = false; } else {
+    else if (type === 'DesignPayroll') {
+      const ds = data.designPayrollFiltered?.students || [];
+      if (!ds.length) {
+        hasData = false;
+        const noResultsEl = container.querySelector('#no-report-results');
+        if (noResultsEl) {
+          noResultsEl.querySelector('p').textContent = projectFilter !== 'All'
+            ? 'No design student payroll records found for the selected filter.'
+            : 'No design student payroll records found.';
+        }
+      } else {
+        const totalExpected = ds.reduce((s, st) => s + Number(st.expected_amount || 0), 0);
+        const totalPaid = ds.reduce((s, st) => s + Number(st.amount_paid || 0), 0);
+        const totalRem = ds.reduce((s, st) => s + Number(st.remaining_payable || 0), 0);
         html = `
-          <h3 style="margin:0 0 12px 0;font-size:15px;">Transaction Report</h3>
+          <h3 style="margin:0 0 12px 0;font-size:15px;">Design Student Payroll Report</h3>
           <table class="fin-table">
             <thead><tr>
-              <th>Txn ID</th><th>Date</th><th>Project</th><th>Type</th><th>Description</th><th>Amount</th><th>Category</th>
+              <th>Designer</th><th>Designation</th><th>Verified Deliverables</th><th>Expected Amount</th><th>Amount Paid</th><th>Remaining Payable</th><th>Status</th>
+            </tr></thead>
+            <tbody>
+              ${ds.map(st => `<tr>
+                <td><div style="font-weight:600">${esc(st.student_name || 'Designer')}</div><div style="font-size:0.75rem;color:var(--text-muted)">ID: #${st.student_id}</div></td>
+                <td><span class="fin-badge neutral">${esc(st.designation || 'Design Team')}</span></td>
+                <td style="font-size:0.82rem;color:var(--text-muted)">${esc(st.breakdown_summary || 'None')}</td>
+                <td style="font-weight:700">${fmt(st.expected_amount || 0)}</td>
+                <td style="color:var(--primary);font-weight:600">${fmt(st.amount_paid || 0)}</td>
+                <td style="color:#d97706;font-weight:600">${fmt(st.remaining_payable || 0)}</td>
+                <td><span class="fin-badge ${st.status === 'Paid' ? 'success' : 'warning'}">${esc(st.status || 'Pending')}</span></td>
+              </tr>`).join('')}
+            </tbody>
+            <tfoot>
+              <tr style="background:#f8fafc; font-weight:700;">
+                <td colspan="3" style="text-align:right;">Totals (${ds.length} designer${ds.length === 1 ? '' : 's'}):</td>
+                <td>${fmt(totalExpected)}</td>
+                <td style="color:var(--primary);">${fmt(totalPaid)}</td>
+                <td style="color:#d97706;">${fmt(totalRem)}</td>
+                <td></td>
+              </tr>
+            </tfoot>
+          </table>
+        `;
+      }
+    }
+    else if (type === 'Transactions') {
+      const filtered = data.transactions || [];
+      if (!filtered.length) {
+        hasData = false;
+        noResults.querySelector('p').textContent = 'No transactions match the selected project / design source and type filters.';
+      } else {
+        const totalIncome = filtered.reduce((s, t) => s + (t.incomeExpense === 'Income' ? Number(t.amount || 0) : 0), 0);
+        const totalExpense = filtered.reduce((s, t) => s + (t.incomeExpense === 'Expense' ? Number(t.amount || 0) : 0), 0);
+        const net = totalIncome - totalExpense;
+        html = `
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem; margin-bottom:12px;">
+            <h3 style="margin:0;font-size:15px;">Transaction Report (${filtered.length})</h3>
+            <div style="display:flex; gap:1.25rem; font-size:0.84rem; flex-wrap:wrap;">
+              <span>Income: <strong style="color:var(--primary)">+${fmt(totalIncome)}</strong></span>
+              <span>Expenses: <strong style="color:#ef4444">−${fmt(totalExpense)}</strong></span>
+              <span>Net: <strong style="color:${net >= 0 ? 'var(--primary)' : '#ef4444'}">${fmt(net)}</strong></span>
+            </div>
+          </div>
+          <table class="fin-table">
+            <thead><tr>
+              <th>Txn ID</th><th>Date</th><th>Project / Source</th><th>Type</th><th>Description</th><th>Amount</th><th>Category</th>
             </tr></thead>
             <tbody>
               ${filtered.map(t => `<tr>
-                <td style="font-family:monospace;font-size:0.8rem;font-weight:600;color:var(--primary)">${t.id || '—'}</td>
-                <td style="white-space:nowrap">${t.date}</td>
-                <td style="font-weight:600">${t.projectName}</td>
-                <td><span class="fin-badge neutral" style="font-size:0.72rem">${t.type}</span></td>
-                <td style="font-size:0.82rem;color:var(--text-muted)">${t.desc}</td>
+                <td style="font-family:monospace;font-size:0.8rem;font-weight:600;color:var(--primary)">${esc(t.id || '—')}</td>
+                <td style="white-space:nowrap">${esc(t.date)}</td>
+                <td style="font-weight:600">${esc(t.projectName)}</td>
+                <td><span class="fin-badge ${t.type === 'Client Payment' ? 'success' : (t.type === 'Design Payroll' ? 'info' : 'neutral')}" style="font-size:0.72rem">${esc(t.type)}</span></td>
+                <td style="font-size:0.82rem;color:var(--text-muted)">${esc(t.desc)}</td>
                 <td style="font-weight:700">${fmt(t.amount)}</td>
-                <td><span class="fin-badge ${t.incomeExpense === 'Income' ? 'success' : 'neutral'}" style="font-size:0.72rem">${t.incomeExpense}</span></td>
+                <td><span class="fin-badge ${t.incomeExpense === 'Income' ? 'success' : 'neutral'}" style="font-size:0.72rem">${esc(t.incomeExpense)}</span></td>
               </tr>`).join('')}
             </tbody>
           </table>
@@ -296,10 +409,20 @@ export async function FinancialReports(route, router) {
 
   const loadData = async () => {
     try {
-      data.summary = await financeService.getDashboardSummary();
-      data.projects = await financeService.getProjectFinances();
-      data.invoices = await financeService.getInvoices();
-      data.payroll = await financeService.getStudentPayroll();
+      const [summaryRes, projectsRes, invoicesRes, payrollRes, extTicketsRes, designPayrollRes] = await Promise.all([
+        financeService.getDashboardSummary(),
+        financeService.getProjectFinances(),
+        financeService.getInvoices(),
+        financeService.getStudentPayroll(),
+        financeService.getExternalDesignTickets().catch(() => []),
+        financeService.getDesignPayments().catch(() => ({ external_design_pools: [] }))
+      ]);
+      data.summary = summaryRes;
+      data.projects = projectsRes || [];
+      data.invoices = invoicesRes || [];
+      data.payroll = payrollRes || [];
+      data.externalTickets = (extTicketsRes || []).filter(ticket => ticket.is_external_design);
+      data.externalDesignPools = designPayrollRes?.external_design_pools || [];
 
       const configBar = container.querySelector('#report-config-bar');
       configBar.style = "margin-bottom:0; box-shadow:none; border:none; padding:0; background:transparent;";
@@ -310,16 +433,34 @@ export async function FinancialReports(route, router) {
               <select id="report-type" class="fin-input">
                 <option value="ProjectProfitability">Project Profitability</option>
                 <option value="Payroll">Student Payroll</option>
+                <option value="DesignPayroll">Design Student Payroll</option>
                 <option value="Transactions">All Transactions</option>
               </select>
             </div>
           </div>
-          <div class="fin-filter-group" style="min-width:200px; max-width:300px;">
-            <label>Project Filter</label>
+          <div class="fin-filter-group" style="min-width:220px; max-width:340px;">
+            <label>Project / Design Source Filter</label>
             <div class="fin-select-wrap">
               <select id="report-project" class="fin-input">
-                <option value="All">All Projects</option>
-                ${data.projects.map(p => `<option value="${p.id}">${p.title || p.name}</option>`).join('')}
+                <option value="All">All Projects &amp; Sources</option>
+                <option value="external_design">External Design Tickets (All)</option>
+                ${data.projects.length > 0 ? `<optgroup label="ERP Projects">${data.projects.map(p => `<option value="${p.id}">${esc(p.title || p.name)}</option>`).join('')}</optgroup>` : ''}
+                ${data.externalTickets.length > 0 ? `<optgroup label="External Design Tickets">${data.externalTickets.map(t => `<option value="ticket:${t.id}">${esc(t.ticket_number)} — ${esc(t.title)}${t.external_project_name ? ` (${esc(t.external_project_name)})` : ''}</option>`).join('')}</optgroup>` : ''}
+              </select>
+            </div>
+          </div>
+          <div class="fin-filter-group" id="report-transaction-type-group" style="min-width:180px; max-width:240px; display:none;">
+            <label for="report-transaction-type">Transaction Type</label>
+            <div class="fin-select-wrap">
+              <select id="report-transaction-type" class="fin-input">
+                <option value="All">All Types</option>
+                <option value="Client Payment">Client Payment</option>
+                <option value="Student Payroll">Student Payroll</option>
+                <option value="Design Payroll">Design Payroll</option>
+                <option value="Faculty/Resource">Faculty/Resource</option>
+                <option value="Hosting & Domain">Hosting &amp; Domain</option>
+                <option value="SSL Renewal">SSL Renewal</option>
+                <option value="Maintenance Support">Maintenance Support</option>
               </select>
             </div>
           </div>
@@ -339,12 +480,12 @@ export async function FinancialReports(route, router) {
               Generate Report
             </button>
           </div>
-        </div>
       `;
 
       container.querySelector('#report-type').addEventListener('change', (event) => {
-        container.querySelector('#report-transaction-sort-group').style.display =
-          event.target.value === 'Transactions' ? '' : 'none';
+        const isTxns = event.target.value === 'Transactions';
+        container.querySelector('#report-transaction-sort-group').style.display = isTxns ? '' : 'none';
+        container.querySelector('#report-transaction-type-group').style.display = isTxns ? '' : 'none';
       });
       container.querySelector('#generate-btn').addEventListener('click', async (event) => {
         const button = event.currentTarget;

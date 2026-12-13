@@ -20,29 +20,23 @@ Route::group(['prefix' => 'finance', 'middleware' => ['auth.jwt']], function () 
         Route::get('/transactions', [FinanceController::class, 'getTransactions']);
         Route::get('/ssl-status', [SslStatusController::class, 'getSslStatus']);
 
-    Route::get('/student-hourly-rate', [FinanceController::class, 'getStudentHourlyRate']);
-    Route::get('/student-hourly-rate/history', [FinanceController::class, 'getStudentHourlyRateHistory']);
-    Route::post('/student-hourly-rate', [FinanceController::class, 'updateStudentHourlyRate']);
-    Route::get('/ssl-renewal-history', [FinanceController::class, 'getSslRenewalHistory']);
-    Route::post('/hosting-charges/{id}/renew', [FinanceController::class, 'renewSsl']);
-
-    // Design Payroll, Global Budget Pool & Deliverable Rate Card
-    Route::get('/design-budget', [FinanceController::class, 'getDesignBudget']);
-    Route::post('/design-budget', [FinanceController::class, 'addDesignBudget']);
-    Route::get('/design-rates', [FinanceController::class, 'getDesignRates']);
-    Route::post('/design-rates', [FinanceController::class, 'updateDesignRates']);
-    Route::put('/design-rates', [FinanceController::class, 'updateDesignRates']);
-    Route::get('/design-payments', [FinanceController::class, 'getDesignPayments']);
-    Route::post('/design-payments', [PaymentController::class, 'recordDesignPayment']);
         Route::get('/student-hourly-rate', [FinanceController::class, 'getStudentHourlyRate']);
         Route::get('/student-hourly-rate/history', [FinanceController::class, 'getStudentHourlyRateHistory']);
         Route::get('/ssl-renewal-history', [FinanceController::class, 'getSslRenewalHistory']);
+
+        // Design Payroll, Global Budget Pool & Deliverable Rate Card (read-only)
+        Route::get('/design-budget', [FinanceController::class, 'getDesignBudget']);
+        Route::get('/design-rates', [FinanceController::class, 'getDesignRates']);
+        Route::get('/design-payments', [FinanceController::class, 'getDesignPayments']);
+        Route::get('/design-tickets', [FinanceController::class, 'getExternalDesignTickets']);
     });
 
     // Write Finance endpoints (Finance & Admin / view-finance only)
     Route::group(['middleware' => [FinanceAccessMiddleware::class . ':write']], function () {
         Route::post('/projects', [FinanceController::class, 'addProjectFinance']);     // Create finance record
         Route::post('/projects/{id}/allocations', [FinanceController::class, 'updateAllocations']);
+        Route::patch('/projects/{id}/design-budget', [FinanceController::class, 'updateProjectDesignBudget']);
+        Route::put('/projects/{id}/design-budget', [FinanceController::class, 'updateProjectDesignBudget']);
 
         // Payments, charges & invoices
         Route::post('/client-payments', [PaymentController::class, 'recordClientPayment']);
@@ -50,8 +44,12 @@ Route::group(['prefix' => 'finance', 'middleware' => ['auth.jwt']], function () 
         Route::post('/faculty-payments', [PaymentController::class, 'recordFacultyPayment']);
         Route::post('/hosting-charges', [PaymentController::class, 'recordHostingCharge']);
         Route::post('/maintenance-charges', [PaymentController::class, 'recordMaintenanceCharge']);
-        Route::post('/marketing-expenses', [PaymentController::class, 'recordMarketingExpense']);
         Route::post('/invoices', [PaymentController::class, 'createInvoice']);
+
+        // Design Payroll write endpoints
+        Route::post('/design-rates', [FinanceController::class, 'updateDesignRates']);
+        Route::put('/design-rates', [FinanceController::class, 'updateDesignRates']);
+        Route::post('/design-payments', [PaymentController::class, 'recordDesignPayment']);
 
         // Financial settings & SSL renewals
         Route::post('/student-hourly-rate', [FinanceController::class, 'updateStudentHourlyRate']);

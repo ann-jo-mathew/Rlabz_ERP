@@ -9,6 +9,12 @@ export async function ProjectFinance(route, router) {
 
   const fmt = (n) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
   const fmtDate = (d) => d ? new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '-';
+  const esc = (str) => String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 
   // ── Finance-lock helpers (Rule A + Rule B) ──────────────────────────────
   const LOCKED_STATUSES = ['closed', 'completed', 'cancelled'];
@@ -190,10 +196,17 @@ export async function ProjectFinance(route, router) {
           }))
         ].sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
 
-        const marketingBudget = parseFloat(projectData.marketing_budget || 0);
-        const marketingExpenses = projectData.marketing_expenses || [];
-        const marketingSpent = marketingExpenses.reduce((sum, m) => sum + parseFloat(m.amount || 0), 0);
-        const marketingRemaining = Math.max(0, marketingBudget - marketingSpent);
+        const designPayrollBudget = parseFloat(projectData.design_payroll_budget || 0);
+        const designSpent = parseFloat(
+          projectData.consumed_design_payroll !== undefined
+            ? projectData.consumed_design_payroll
+            : (projectData.design_payments || []).reduce((sum, dp) => sum + parseFloat(dp.amount || 0), 0)
+        );
+        const designRemaining = projectData.remaining_design_payroll_budget !== undefined
+          ? parseFloat(projectData.remaining_design_payroll_budget)
+          : (designPayrollBudget - designSpent);
+        const isDesignBudgetExceeded = designSpent > designPayrollBudget && (designPayrollBudget > 0 || designSpent > 0);
+        const isDesignBudgetApproaching = !isDesignBudgetExceeded && designPayrollBudget > 0 && (designSpent / designPayrollBudget) >= 0.8;
 
         container.innerHTML = `
         <div class="fin-page-header" style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 1rem;">
@@ -202,13 +215,6 @@ export async function ProjectFinance(route, router) {
             <p>Client: ${project.client_name || '-'}&nbsp;&nbsp;|&nbsp;&nbsp;Status: <span class="fin-badge ${statusBadgeClass(project.status)}">${(project.status || 'active').replace('_', ' ')}</span>${projectLock.locked ? `&nbsp;<span style="font-size:0.75rem;font-weight:600;color:${projectLock.reason === 'status' ? '#b91c1c' : '#92400e'}">· ${projectLock.reason === 'status' ? '🔒 Locked' : '⚠ No Budget'}</span>` : ''}</p>
           </div>
           <div style="display:flex; align-items:center; gap:0.75rem;">
-            ${projectLock.locked
-            ? `<button class="fin-btn outline sm" disabled style="opacity:0.5; cursor:not-allowed;" title="${projectLock.reason === 'status' ? 'Locked: project is ' + projectLock.label : 'Locked: no approved budget'}">🔒 + Add Expense</button>`
-            : `<button class="fin-btn primary sm" id="top-add-marketing-expense-btn" style="display:inline-flex; align-items:center; gap:6px;">
-                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-                   <span>Add Marketing Expense</span>
-                 </button>`
-          }
             <button class="btn-back-nav" id="back-btn" title="Return to Projects">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                 <line x1="19" y1="12" x2="5" y2="12"></line>
@@ -286,10 +292,16 @@ export async function ProjectFinance(route, router) {
               </div>
 
               <div class="fin-cost-section" style="margin-top:0.75rem;">
-                <div class="fin-cost-section-title">Marketing Allocation</div>
-                <div class="fin-cost-item"><span class="label">Budget Allocated</span><span class="value" style="font-weight:600;">${fmt(marketingBudget)}</span></div>
-                <div class="fin-cost-item"><span class="label">Spent / Realized</span><span class="value" style="color:#ef4444;font-weight:600;">${fmt(marketingSpent)}</span></div>
-                <div class="fin-cost-item"><span class="label">Remaining Balance</span><span class="value" style="color:${marketingRemaining > 0 ? '#10b981' : (marketingBudget > 0 ? '#f59e0b' : 'var(--text-muted)')};font-weight:600;">${fmt(marketingRemaining)}</span></div>
+                <div class="fin-cost-section-title" style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+                  <span>Design Budget</span>
+                  <div style="display:flex; align-items:center; gap:0.4rem;">
+                    ${isDesignBudgetExceeded ? `<span class="fin-badge danger" style="font-size:0.68rem; padding:1px 6px;">Exceeded Pool</span>` : (isDesignBudgetApproaching ? `<span class="fin-badge warning" style="font-size:0.68rem; padding:1px 6px;">Approaching Limit</span>` : '')}
+                    ${projectLock.locked ? '' : `<button type="button" id="edit-design-budget-btn" class="fin-btn outline sm" style="padding:2px 8px; font-size:0.7rem;">Edit Budget</button>`}
+                  </div>
+                </div>
+                <div class="fin-cost-item"><span class="label">Budget Allocated</span><span class="value" style="font-weight:600; color:#6366f1;">${fmt(designPayrollBudget)}</span></div>
+                <div class="fin-cost-item"><span class="label">Paid to Design Students</span><span class="value" style="color:${isDesignBudgetExceeded ? '#ef4444' : 'var(--text-color)'};font-weight:600;">${fmt(designSpent)}</span></div>
+                <div class="fin-cost-item"><span class="label">Remaining Balance</span><span class="value" style="color:${designRemaining < 0 ? '#ef4444' : designRemaining > 0 ? '#10b981' : 'var(--text-muted)'};font-weight:600;">${fmt(designRemaining)}</span></div>
               </div>
 
               <div style="margin-top: 1rem; border-top: 2px solid var(--border-color); padding-top: 0.75rem;">
@@ -377,51 +389,6 @@ export async function ProjectFinance(route, router) {
           </div>
         </div>
 
-        <!-- Dedicated Marketing Expenses Card -->
-        <div class="fin-panel" style="margin-top: 1.5rem;">
-          <div class="fin-panel-header" style="display:flex; justify-content:space-between; align-items:center;">
-            <div>
-              <div class="fin-panel-title">Marketing Expenses</div>
-              <div class="fin-panel-subtitle">Itemized campaign and marketing expenditures</div>
-            </div>
-            ${projectLock.locked ? '' : `
-              <button class="fin-btn outline sm" id="card-add-marketing-expense-btn" style="display:inline-flex; align-items:center; gap:4px;">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-                 Add Marketing Expense
-              </button>
-            `}
-          </div>
-          <div class="fin-table-wrap">
-            <table class="fin-table">
-              <thead>
-                <tr>
-                  <th>Expense ID</th>
-                  <th>Date</th>
-                  <th>Campaign / Title</th>
-                  <th>Category</th>
-                  <th>Vendor / Platform</th>
-                  <th>Amount</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${marketingExpenses.map(me => `
-                  <tr>
-                    <td style="font-family:monospace; font-size:0.8rem; font-weight:600; color:var(--primary);">ME-${me.id}</td>
-                    <td style="white-space:nowrap; color:var(--text-muted);">${fmtDate(me.expense_date)}</td>
-                    <td><div style="font-weight:600;">${me.title}</div></td>
-                    <td><span class="fin-badge neutral" style="font-size:0.72rem; text-transform:capitalize;">${(me.category || 'other').replace('_', ' ')}</span></td>
-                    <td style="color:var(--text-muted); font-size:0.85rem;">${me.vendor || '—'}</td>
-                    <td style="font-weight:700; color:#ef4444;">${fmt(me.amount)}</td>
-                    <td><span class="fin-badge success" style="font-size:0.72rem;">Completed</span></td>
-                  </tr>
-                `).join('')}
-                ${marketingExpenses.length === 0 ? '<tr><td colspan="7" style="text-align:center; color:var(--text-muted); padding:1.75rem;">No marketing expenses recorded for this project yet.</td></tr>' : ''}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
         <!-- Dedicated Operational & Infrastructure Costs (Overhead Pool) Card (Read-Only) -->
         <div class="fin-panel" style="margin-top: 1.5rem; margin-bottom: 1.5rem;">
           <div class="fin-panel-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
@@ -478,92 +445,86 @@ export async function ProjectFinance(route, router) {
           });
         }
 
-        // Unified Marketing Expense Modal
-        const openMarketingModal = () => {
+        // Edit Design Budget Modal (with non-blocking soft warnings)
+        const openEditDesignBudgetModal = () => {
           const modal = document.createElement('div');
           modal.className = 'fin-modal-overlay';
           modal.innerHTML = `
           <div class="fin-modal" style="max-width:480px; width:95%;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
-              <h3 style="margin:0; font-size:1.15rem;">Record Marketing Expense</h3>
-              <button id="close-mkt-x" style="background:none; border:none; cursor:pointer; font-size:1.25rem; color:var(--text-muted);">&times;</button>
+              <h3 style="margin:0; font-size:1.15rem;">Edit Design Budget</h3>
+              <button id="close-edb-x" style="background:none; border:none; cursor:pointer; font-size:1.25rem; color:var(--text-muted);">&times;</button>
             </div>
-            <div style="font-size:0.825rem; color:var(--text-muted); margin-bottom:1rem; padding:0.5rem 0.75rem; background:var(--bg-light); border-radius:6px; line-height:1.5;">
-              Project: <strong>${project.title || 'Unknown'}</strong><br>
-              Marketing Budget: <strong>${fmt(marketingBudget)}</strong> | Spent: <span style="color:#ef4444;font-weight:600;">${fmt(marketingSpent)}</span> | Remaining: <span style="color:#10b981;font-weight:600;">${fmt(marketingRemaining)}</span>
-            </div>
-            <div id="mkt-error-msg" style="display:none; color:#ef4444; font-size:0.8rem; margin-bottom:0.75rem; padding:0.5rem; background:#fee2e2; border-radius:4px;"></div>
-            
+            <div id="edb-summary-box" style="font-size:0.825rem; color:var(--text-muted); margin-bottom:0.9rem; padding:0.65rem 0.8rem; background:var(--bg-light, #f8fafc); border:1px solid var(--border-color); border-radius:6px; line-height:1.55;"></div>
+            <div id="edb-error-msg" style="display:none; color:#ef4444; font-size:0.8rem; margin-bottom:0.75rem; padding:0.5rem; background:#fee2e2; border-radius:4px;"></div>
+
             <div class="fin-form-group">
-              <label style="font-weight:600;">Expense Title / Campaign <span class="required" style="color:#dc2626; font-weight:800;">*</span></label>
-              <input type="text" class="fin-input" id="mkt-title" placeholder="e.g. Meta Lead Campaign, Google Ads, Print flyers" required>
-            </div>
-
-            <div style="display:flex; gap:0.75rem;">
-              <div class="fin-form-group" style="flex:1;">
-                <label style="font-weight:600;">Category</label>
-                <select class="fin-input" id="mkt-category">
-                  <option value="digital_ads">Digital Ads</option>
-                  <option value="campaign">Campaign</option>
-                  <option value="branding">Branding</option>
-                  <option value="events">Events & Expos</option>
-                  <option value="print">Print & Collateral</option>
-                  <option value="other">Other</option>
-                </select>
-              </div>
-              <div class="fin-form-group" style="flex:1;">
-                <label style="font-weight:600;">Amount (₹) <span class="required" style="color:#dc2626; font-weight:800;">*</span></label>
-                <input type="number" class="fin-input" id="mkt-amount" placeholder="0.00" min="0.01" step="0.01" required>
-              </div>
-            </div>
-
-            <div style="display:flex; gap:0.75rem;">
-              <div class="fin-form-group" style="flex:1;">
-                <label style="font-weight:600;">Expense Date <span class="required" style="color:#dc2626; font-weight:800;">*</span></label>
-                <input type="date" class="fin-input" id="mkt-date" value="${new Date().toISOString().split('T')[0]}" required>
-              </div>
-              <div class="fin-form-group" style="flex:1;">
-                <label>Vendor / Platform</label>
-                <input type="text" class="fin-input" id="mkt-vendor" placeholder="e.g. Google, Meta, Local Agency">
-              </div>
+              <label style="font-weight:600;">Design Budget (₹) <span class="required" style="color:#dc2626; font-weight:800;">*</span></label>
+              <input type="number" class="fin-input" id="edb-amount" value="${designPayrollBudget}" min="0" step="0.01" required>
+              <div id="edb-soft-warning" style="display:none; background:#fffbeb; color:#92400e; border:1px solid #fde68a; border-radius:6px; padding:0.6rem 0.75rem; font-size:0.8rem; line-height:1.45; margin-top:0.5rem;"></div>
             </div>
 
             <div class="fin-form-actions" style="margin-top:1.25rem; display:flex; justify-content:flex-end; gap:0.5rem;">
-              <button class="fin-btn outline" id="cancel-mkt">Cancel</button>
-              <button class="fin-btn primary" id="save-mkt-btn">Save Expense</button>
+              <button class="fin-btn outline" id="cancel-edb">Cancel</button>
+              <button class="fin-btn primary" id="save-edb-btn">Update Budget</button>
             </div>
           </div>
         `;
           document.body.appendChild(modal);
 
+          const amtInput = modal.querySelector('#edb-amount');
+          const summaryBox = modal.querySelector('#edb-summary-box');
+          const softWarnEl = modal.querySelector('#edb-soft-warning');
+
+          const refreshBudgetPreview = () => {
+            const raw = parseFloat(amtInput.value);
+            const newBudget = (!isNaN(raw) && raw >= 0) ? raw : 0;
+            const newRemaining = newBudget - designSpent;
+            const totalAllocated = devTotal + overheadBudget + newBudget;
+
+            summaryBox.innerHTML = `
+              Project: <strong>${esc(project.title || 'Unknown')}</strong> (Approved Budget: <strong>${fmt(estCost)}</strong>)<br>
+              Already Paid (Design Payroll): <span style="color:#ef4444; font-weight:600;">${fmt(designSpent)}</span> &middot;
+              New Remaining: <strong style="color:${newRemaining < 0 ? '#dc2626' : '#10b981'};">${fmt(newRemaining)}</strong><br>
+              Combined Project Allocations (Dev + Overhead + Design): <strong>${fmt(totalAllocated)}</strong>
+            `;
+
+            const warnings = [];
+            if (newBudget < designSpent) {
+              warnings.push(`New budget (${fmt(newBudget)}) is below already-paid Design Payroll (${fmt(designSpent)}) by ${fmt(designSpent - newBudget)}.`);
+            } else if (newBudget > 0 && (designSpent / newBudget) >= 0.8) {
+              const pct = Math.round((designSpent / newBudget) * 100);
+              warnings.push(`Already ${pct}% of this proposed Design Budget has been spent.`);
+            }
+            if (estCost > 0 && totalAllocated > estCost) {
+              warnings.push(`Combined allocations (${fmt(totalAllocated)}) exceed approved project budget (${fmt(estCost)}) by ${fmt(totalAllocated - estCost)}.`);
+            }
+
+            if (warnings.length > 0) {
+              softWarnEl.innerHTML = `<strong>&#9888; Soft Warning:</strong><br>${warnings.map(w => `&bull; ${w}`).join('<br>')}`;
+              softWarnEl.style.display = 'block';
+              amtInput.style.borderColor = '#f59e0b';
+            } else {
+              softWarnEl.style.display = 'none';
+              amtInput.style.borderColor = '';
+            }
+          };
+
+          refreshBudgetPreview();
+          amtInput.addEventListener('input', refreshBudgetPreview);
+
           const closeModal = () => modal.remove();
-          modal.querySelector('#cancel-mkt').addEventListener('click', closeModal);
-          modal.querySelector('#close-mkt-x').addEventListener('click', closeModal);
-          modal.addEventListener('click', (e) => {
-            if (e.target === modal) closeModal();
-          });
+          modal.querySelector('#cancel-edb').addEventListener('click', closeModal);
+          modal.querySelector('#close-edb-x').addEventListener('click', closeModal);
+          modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
 
-          modal.querySelector('#save-mkt-btn').addEventListener('click', async () => {
-            const title = modal.querySelector('#mkt-title').value.trim();
-            const category = modal.querySelector('#mkt-category').value;
-            const amount = parseFloat(modal.querySelector('#mkt-amount').value);
-            const expenseDate = modal.querySelector('#mkt-date').value;
-            const vendor = modal.querySelector('#mkt-vendor').value.trim();
-            const errEl = modal.querySelector('#mkt-error-msg');
-            const saveBtn = modal.querySelector('#save-mkt-btn');
+          modal.querySelector('#save-edb-btn').addEventListener('click', async () => {
+            const val = parseFloat(amtInput.value);
+            const errEl = modal.querySelector('#edb-error-msg');
+            const saveBtn = modal.querySelector('#save-edb-btn');
 
-            if (!title) {
-              errEl.textContent = 'Please enter an expense title.';
-              errEl.style.display = 'block';
-              return;
-            }
-            if (isNaN(amount) || amount <= 0) {
-              errEl.textContent = 'Please enter a valid amount greater than 0.';
-              errEl.style.display = 'block';
-              return;
-            }
-            if (!expenseDate) {
-              errEl.textContent = 'Please select an expense date.';
+            if (isNaN(val) || val < 0) {
+              errEl.textContent = 'Please enter a valid non-negative budget amount.';
               errEl.style.display = 'block';
               return;
             }
@@ -572,35 +533,19 @@ export async function ProjectFinance(route, router) {
               saveBtn.disabled = true;
               saveBtn.textContent = 'Saving...';
               errEl.style.display = 'none';
-
-              await financeService.addMarketingExpense({
-                project_finance_id: projectData.id,
-                title,
-                category,
-                amount,
-                expense_date: expenseDate,
-                vendor: vendor || null
-              });
-
+              await financeService.updateProjectDesignBudget(project.id, { design_payroll_budget: val });
               closeModal();
               loadProjectDetails();
             } catch (err) {
               saveBtn.disabled = false;
-              saveBtn.textContent = 'Save Expense';
-              errEl.textContent = err.message || 'Failed to save marketing expense.';
+              saveBtn.textContent = 'Update Budget';
+              errEl.textContent = err.message || 'Failed to update Design Budget.';
               errEl.style.display = 'block';
             }
           });
         };
 
-        const topAddMktBtn = container.querySelector('#top-add-marketing-expense-btn');
-        if (topAddMktBtn) {
-          topAddMktBtn.addEventListener('click', openMarketingModal);
-        }
-        const cardAddMktBtn = container.querySelector('#card-add-marketing-expense-btn');
-        if (cardAddMktBtn) {
-          cardAddMktBtn.addEventListener('click', openMarketingModal);
-        }
+        container.querySelector('#edit-design-budget-btn')?.addEventListener('click', openEditDesignBudgetModal);
 
         // Fetch and render SSL Information
         const hasSsl = projectData.hosting_charges && projectData.hosting_charges.some(hc => hc.charge_type === 'ssl' && hc.domain_name);
@@ -872,10 +817,10 @@ export async function ProjectFinance(route, router) {
             </div>
           </div>
           <div>
-            <div class="fin-form-subhead" style="margin-top:0;">Marketing Allocation</div>
+            <div class="fin-form-subhead" style="margin-top:0;">Design Budget</div>
             <div class="fin-form-group">
-              <label style="font-weight:600;">Marketing Budget (₹)</label>
-              <input type="number" class="fin-input" id="new-p-marketing" placeholder="0" min="0">
+              <label style="font-weight:600;">Design Budget (₹)</label>
+              <input type="number" class="fin-input" id="new-p-design-budget" placeholder="0" min="0" step="0.01">
             </div>
             <div class="fin-form-subhead">Overhead Budget (Infrastructure & Maintenance)</div>
             <p style="font-size:0.75rem; color:var(--text-muted); margin:-0.25rem 0 0.5rem;">
@@ -899,6 +844,8 @@ export async function ProjectFinance(route, router) {
             </div>
           </div>
         </div>
+        <div id="new-p-budget-warning" style="display:none;background:#fffbeb;color:#92400e;border:1px solid #fde68a;
+          border-radius:8px;padding:0.65rem 1rem;font-size:0.84rem;margin-top:0.75rem;line-height:1.45;"></div>
         <div class="fin-form-actions">
           <div id="form-save-error" style="display:none;background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;
             border-radius:8px;padding:0.6rem 1rem;font-size:0.85rem;width:100%;margin-bottom:0.75rem;"></div>
@@ -920,7 +867,7 @@ export async function ProjectFinance(route, router) {
                 <th>Status</th>
                 <th>Est. Cost</th>
                 <th>Overhead Budget</th>
-                <th>Marketing Budget</th>
+                <th>Design Budget</th>
                 <th>Total Billing</th>
                 <th style="color:var(--primary)">Collected</th>
                 <th style="color:var(--warning-text,#92400e)">Pending from Client</th>
@@ -987,7 +934,8 @@ export async function ProjectFinance(route, router) {
           const collected = pf.total_collected || 0;
           const expenses = pf.total_expenses || 0;
           const profit = collected - expenses;
-          const marketingBudget = pf.marketing_budget || 0;
+          const designPayrollBudget = pf.design_payroll_budget || 0;
+          const consumedDesignPayroll = pf.consumed_design_payroll || 0;
           const overheadBudget = pf.overhead_budget || 0;
           const consumedOverhead = pf.consumed_overhead || 0;
 
@@ -1009,7 +957,10 @@ export async function ProjectFinance(route, router) {
               <div style="font-weight:600;color:#059669">${fmt(overheadBudget)}</div>
               ${consumedOverhead > 0 ? `<div style="font-size:0.72rem;color:var(--text-muted)">Spent: ${fmt(consumedOverhead)}</div>` : ''}
             </td>
-            <td style="font-weight:600;color:#6366f1">${fmt(marketingBudget)}</td>
+            <td>
+              <div style="font-weight:600;color:#6366f1">${fmt(designPayrollBudget)}</div>
+              ${consumedDesignPayroll > 0 ? `<div style="font-size:0.72rem;color:var(--text-muted)">Paid: ${fmt(consumedDesignPayroll)}</div>` : ''}
+            </td>
             <td style="font-weight:600">${fmt(billing)}</td>
             <td style="color:var(--primary);font-weight:700">${fmt(pf.total_collected || 0)}</td>
             <td style="color:#d97706;font-weight:700">${fmt(pf.pending_amount || 0)}</td>
@@ -1072,13 +1023,43 @@ export async function ProjectFinance(route, router) {
             return `<option value="${p.id}" ${lock.locked ? 'disabled' : ''}>${p.title}${suffix}</option>`;
           }).join('');
 
+        const updateNewProjectSoftWarning = () => {
+          const warnEl = container.querySelector('#new-p-budget-warning');
+          if (!warnEl) return;
+          const est = parseFloat(container.querySelector('#new-p-est')?.value) || 0;
+          const totalAllocated =
+            (parseFloat(container.querySelector('#new-p-dev-stu')?.value) || 0)
+            + (parseFloat(container.querySelector('#new-p-dev-fac')?.value) || 0)
+            + (parseFloat(container.querySelector('#new-p-dev-rlabz')?.value) || 0)
+            + (parseFloat(container.querySelector('#new-p-design-budget')?.value) || 0)
+            + (parseFloat(container.querySelector('#new-p-host-ssl')?.value) || 0)
+            + (parseFloat(container.querySelector('#new-p-host-dom')?.value) || 0)
+            + (parseFloat(container.querySelector('#new-p-host-api')?.value) || 0)
+            + (parseFloat(container.querySelector('#new-p-maint')?.value) || 0);
+
+          if (est > 0 && totalAllocated > est) {
+            warnEl.innerHTML = `<strong>&#9888; Soft Warning:</strong> Combined allocations (<strong>${fmt(totalAllocated)}</strong>) exceed the approved project budget (<strong>${fmt(est)}</strong>) by <strong>${fmt(totalAllocated - est)}</strong>. You can still save.`;
+            warnEl.style.display = 'block';
+          } else if (est > 0 && (totalAllocated / est) >= 0.9) {
+            const pct = Math.round((totalAllocated / est) * 100);
+            warnEl.innerHTML = `<strong>&#9888; Approaching Project Budget:</strong> Combined allocations use <strong>${pct}%</strong> (${fmt(totalAllocated)} / ${fmt(est)}) of the approved project budget.`;
+            warnEl.style.display = 'block';
+          } else {
+            warnEl.style.display = 'none';
+          }
+        };
+
+        ['#new-p-dev-stu', '#new-p-dev-fac', '#new-p-dev-rlabz', '#new-p-design-budget', '#new-p-host-ssl', '#new-p-host-dom', '#new-p-host-api', '#new-p-maint'].forEach(sel => {
+          container.querySelector(sel)?.addEventListener('input', updateNewProjectSoftWarning);
+        });
+
         select.addEventListener('change', (e) => {
           const p = availableProjects.find(proj => proj.id == e.target.value);
           // Clear any inline form error when selection changes
           const formErr = container.querySelector('#form-save-error');
           if (formErr) formErr.style.display = 'none';
-          const mktInp = container.querySelector('#new-p-marketing');
-          if (mktInp) mktInp.value = '';
+          const dsgInp = container.querySelector('#new-p-design-budget');
+          if (dsgInp) dsgInp.value = '';
           if (p) {
             container.querySelector('#new-p-client').value = p.client_name || '';
             container.querySelector('#new-p-est').value = p.budget || p.estimated_cost || 0;
@@ -1086,6 +1067,7 @@ export async function ProjectFinance(route, router) {
             container.querySelector('#new-p-client').value = '';
             container.querySelector('#new-p-est').value = 0;
           }
+          updateNewProjectSoftWarning();
         });
 
       } catch (e) {
@@ -1145,7 +1127,7 @@ export async function ProjectFinance(route, router) {
         name: projSelect.options[projSelect.selectedIndex].text,
         client: container.querySelector('#new-p-client').value.trim() || 'Unknown',
         estimated_cost: parseFloat(container.querySelector('#new-p-est').value) || 0,
-        marketing_budget: parseFloat(container.querySelector('#new-p-marketing')?.value) || 0,
+        design_payroll_budget: parseFloat(container.querySelector('#new-p-design-budget')?.value) || 0,
         overhead_budget: overhead_budget,
         dev_student: parseFloat(container.querySelector('#new-p-dev-stu').value) || 0,
         dev_faculty: parseFloat(container.querySelector('#new-p-dev-fac').value) || 0,

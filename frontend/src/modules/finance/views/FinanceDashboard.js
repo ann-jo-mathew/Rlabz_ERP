@@ -135,10 +135,16 @@ export async function FinanceDashboard(route, router) {
       const formattedBalance = Number(balanceDue.toFixed(2)).toLocaleString('en-IN');
 
       let projName = 'Unknown Project';
+      let metaPrefix = 'Project:';
       if (inv.project_finance?.project?.title) {
         projName = inv.project_finance.project.title;
       } else if (inv.project_finance?.project?.name) {
         projName = inv.project_finance.project.name;
+      } else if (inv.billing_type === 'external_design' || inv.design_ticket_id || inv.external_client_name) {
+        metaPrefix = 'External Design:';
+        const ticketPart = inv.design_ticket?.ticket_number || (inv.design_ticket_id ? `Ticket #${inv.design_ticket_id}` : '');
+        const clientPart = inv.external_client_name || '';
+        projName = [ticketPart, clientPart].filter(Boolean).join(' — ') || 'External Client';
       } else {
         const matchProj = (projects || []).find(p => p.project_finance?.id === inv.project_finance_id || p.id === inv.project_id);
         if (matchProj) projName = matchProj.title || matchProj.name;
@@ -152,7 +158,8 @@ export async function FinanceDashboard(route, router) {
         id: `invoice-${inv.id}`,
         category: 'BILLING',
         type: 'billing',
-        projectId: inv.project_finance?.project_id || inv.project_id,
+        projectId: inv.project_finance?.project_id || inv.project_id || null,
+        metaPrefix,
         projectName: projName,
         daysLeft,
         isOverdue,
@@ -211,7 +218,7 @@ export async function FinanceDashboard(route, router) {
               </div>
               <div class="fin-card-msg">${a.message}</div>
               <div class="fin-card-meta">
-                <span class="fin-project-name">Project: ${a.projectName}</span>
+                <span class="fin-project-name">${a.metaPrefix || 'Project:'} ${a.projectName}</span>
               </div>
             </div>
           `).join('')
@@ -327,6 +334,11 @@ export async function FinanceDashboard(route, router) {
             <span class="fin-legend-dot" style="background:#26A69A"></span>
             <span class="leg-label">Faculty Honorarium</span>
             <span class="leg-pct">${fmt(summary.totalFaculty)}</span>
+          </div>
+          <div class="fin-legend-item fin-clickable-legend" data-route="/finance/design-payroll" style="cursor:pointer;" title="Click to open Design Payroll">
+            <span class="fin-legend-dot" style="background:#6366f1"></span>
+            <span class="leg-label">Design Payroll</span>
+            <span class="leg-pct">${fmt(summary.totalDesignPayroll || 0)}</span>
           </div>
           <div class="fin-legend-item fin-clickable-legend" data-route="/finance/operational-costs?type=hosting" style="cursor:pointer;" title="Click to filter Hosting & Operational Costs">
             <span class="fin-legend-dot" style="background:#80CBC4"></span>
@@ -488,6 +500,7 @@ export async function FinanceDashboard(route, router) {
   const donutRoutes = [
     '/finance/student-payroll',
     '/finance/faculty-costs',
+    '/finance/design-payroll',
     '/finance/operational-costs?type=hosting',
     '/finance/operational-costs?type=maintenance',
   ];
@@ -495,10 +508,10 @@ export async function FinanceDashboard(route, router) {
   new Chart(container.querySelector('#donut-chart'), {
     type: 'doughnut',
     data: {
-      labels: ['Student Payroll', 'Faculty/Resource', 'Hosting & Other', 'Maintenance & Support'],
+      labels: ['Student Payroll', 'Faculty/Resource', 'Design Payroll', 'Hosting & Other', 'Maintenance & Support'],
       datasets: [{
-        data: [summary.totalPayroll, summary.totalFaculty, summary.totalOtherExpenses, summary.totalMaintenance || 0],
-        backgroundColor: ['#004D40', '#26A69A', '#80CBC4', '#f59e0b'],
+        data: [summary.totalPayroll, summary.totalFaculty, summary.totalDesignPayroll || 0, summary.totalOtherExpenses, summary.totalMaintenance || 0],
+        backgroundColor: ['#004D40', '#26A69A', '#6366f1', '#80CBC4', '#f59e0b'],
         borderWidth: 2,
         borderColor: '#ffffff',
         hoverOffset: 8,

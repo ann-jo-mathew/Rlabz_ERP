@@ -8,6 +8,9 @@ class Invoice extends Model
 {
     protected $fillable = [
         'project_finance_id',
+        'billing_type',
+        'design_ticket_id',
+        'external_client_name',
         'invoice_number',
         'invoice_date',
         'due_date',

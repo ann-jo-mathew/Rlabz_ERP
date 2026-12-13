@@ -12,7 +12,6 @@ use Modules\Finance\Models\ProjectFinance;
 use Modules\Finance\Models\Invoice;
 use Modules\Finance\Models\HostingCharge;
 use Modules\Finance\Models\MaintenanceSupportCharge;
-use Modules\Finance\Models\MarketingExpense;
 use Modules\Finance\Services\FinanceService;
 use Modules\Project\Models\Project;
 
@@ -243,47 +242,11 @@ class PaymentController extends Controller
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // Marketing Expense (Rule A + Rule B)
-    // ─────────────────────────────────────────────────────────────────────────
-    public function recordMarketingExpense(Request $request)
-    {
-        $validated = $request->validate([
-            'project_finance_id' => 'required|exists:project_finances,id',
-            'title'              => 'required|string|max:255',
-            'category'           => 'nullable|string|max:100',
-            'amount'             => 'required|numeric|min:0.01',
-            'expense_date'       => 'required|date',
-            'vendor'             => 'nullable|string|max:255',
-        ]);
-
-        $project = $this->projectFromFinanceId((int) $validated['project_finance_id']);
-        if (!$project) {
-            return response()->json(['message' => 'Project not found for this finance record.'], 422);
-        }
-
-        // Rule A + Rule B: validate budget > 0 and project not locked
-        $check = $this->financeService->validateProjectForFinancialWrite($project);
-        if (!$check['valid']) {
-            return response()->json(['message' => $check['message']], $check['http_status']);
-        }
-
-        $validated['category'] = $validated['category'] ?? 'other';
-        $validated['recorded_by'] = $this->currentUserId($request);
-
-        $expense = MarketingExpense::create($validated);
-
-        return response()->json([
-            'message' => 'Marketing expense recorded successfully',
-            'data'    => $expense
-        ], 201);
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
     // Billing limits — read-only, no validation needed
     // ─────────────────────────────────────────────────────────────────────────
     public function getProjectBillingLimits(Request $request, $id)
     {
-        $query = ProjectFinance::with(['project', 'hostingCharges', 'maintenanceSupportCharges', 'marketingExpenses']);
+        $query = ProjectFinance::with(['project', 'hostingCharges', 'maintenanceSupportCharges']);
 
         if ($request->query('by') === 'project_id') {
             $pf = $query->where('project_id', $id)->first();
@@ -312,34 +275,38 @@ class PaymentController extends Controller
         $remainingDevBillable = max(0, $totalDevAmount - $alreadyBilledDev);
         $studentPool = $this->financeService->getStudentAllocationPool((int) $pf->id, (int) $pf->project_id);
         $facultyPool = $this->financeService->getFacultyAllocationPool((int) $pf->id, (int) $pf->project_id);
+        $designPool  = $this->financeService->getProjectDesignPayrollPool((int) $pf->id, (int) $pf->project_id);
 
         return response()->json([
-            'total_development_amount'     => $totalDevAmount,
-            'remaining_dev_billable'       => $remainingDevBillable,
-            'total_project_budget'         => $totalProjectBudget,
-            'overhead_budget'              => (float) ($pf->overhead_budget ?? 0),
-            'consumed_overhead'            => $pf->consumed_overhead,
-            'remaining_overhead'           => $pf->remaining_overhead,
-            'marketing_budget'             => (float) ($pf->marketing_budget ?? 0),
-            'student_allocation'           => $studentPool['student_allocation'],
-            'consumed_student_payroll'     => $studentPool['consumed_student_payroll'],
-            'remaining_student_allocation' => $studentPool['remaining_student_allocation'],
-            'faculty_allocation'           => $facultyPool['faculty_allocation'],
-            'consumed_faculty_payroll'     => $facultyPool['consumed_faculty_payroll'],
-            'remaining_faculty_allocation' => $facultyPool['remaining_faculty_allocation'],
-            'marketing_expenses'           => $pf->marketingExpenses,
-            'hosting_charges'              => $pf->hostingCharges,
-            'maintenance_charges'          => $pf->maintenanceSupportCharges
+            'total_development_amount'        => $totalDevAmount,
+            'remaining_dev_billable'          => $remainingDevBillable,
+            'total_project_budget'            => $totalProjectBudget,
+            'overhead_budget'                 => (float) ($pf->overhead_budget ?? 0),
+            'consumed_overhead'               => $pf->consumed_overhead,
+            'remaining_overhead'              => $pf->remaining_overhead,
+            'design_payroll_budget'           => $designPool['design_payroll_budget'],
+            'consumed_design_payroll'         => $designPool['consumed_design_payroll'],
+            'remaining_design_payroll_budget' => $designPool['remaining_design_payroll_budget'],
+            'student_allocation'              => $studentPool['student_allocation'],
+            'consumed_student_payroll'        => $studentPool['consumed_student_payroll'],
+            'remaining_student_allocation'    => $studentPool['remaining_student_allocation'],
+            'faculty_allocation'              => $facultyPool['faculty_allocation'],
+            'consumed_faculty_payroll'        => $facultyPool['consumed_faculty_payroll'],
+            'remaining_faculty_allocation'    => $facultyPool['remaining_faculty_allocation'],
+            'hosting_charges'                 => $pf->hostingCharges,
+            'maintenance_charges'             => $pf->maintenanceSupportCharges
         ]);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // Create Invoice  (Rule A + Rule B)
+    // Create Invoice  (Project Billing w/ Rule A+B OR External Design Billing)
     // ─────────────────────────────────────────────────────────────────────────
     public function createInvoice(Request $request)
     {
-        $validated = $request->validate([
-            'project_finance_id'  => 'required|exists:project_finances,id',
+        $billingType = $request->input('billing_type') ?: 'project';
+
+        $rules = [
+            'billing_type'        => 'nullable|string|in:project,external_design',
             'invoice_number'      => 'required|string|unique:invoices,invoice_number',
             'invoice_date'        => 'required|date',
             'due_date'            => 'nullable|date',
@@ -349,22 +316,40 @@ class PaymentController extends Controller
             'items.*.description' => 'required|string',
             'items.*.rate'        => 'required|numeric|min:0',
             'items.*.quantity'    => 'required|integer|min:1',
-        ]);
+        ];
 
-        $project = $this->projectFromFinanceId((int) $validated['project_finance_id']);
-        if (!$project) {
-            return response()->json(['message' => 'Project not found for this finance record.'], 422);
+        if ($billingType === 'external_design') {
+            $rules['design_ticket_id']     = 'required|integer|exists:design_tickets,id';
+            $rules['external_client_name'] = 'required|string|max:255';
+        } else {
+            $rules['project_finance_id'] = 'required|exists:project_finances,id';
         }
 
-        // Rule A + Rule B
-        $check = $this->financeService->validateProjectForFinancialWrite($project);
-        if (!$check['valid']) {
-            return response()->json(['message' => $check['message']], $check['http_status']);
+        $validated = $request->validate($rules);
+
+        if ($billingType === 'external_design') {
+            $ticket = DB::table('design_tickets')->where('id', (int) $validated['design_ticket_id'])->first();
+            if (!$ticket || $ticket->project_id !== null) {
+                return response()->json([
+                    'message' => 'External Design invoices must reference a standalone design ticket not linked to an ERP project.'
+                ], 422);
+            }
+        } else {
+            $project = $this->projectFromFinanceId((int) $validated['project_finance_id']);
+            if (!$project) {
+                return response()->json(['message' => 'Project not found for this finance record.'], 422);
+            }
+
+            // Rule A + Rule B
+            $check = $this->financeService->validateProjectForFinancialWrite($project);
+            if (!$check['valid']) {
+                return response()->json(['message' => $check['message']], $check['http_status']);
+            }
         }
 
         $userId = $this->currentUserId($request);
 
-        $invoice = DB::transaction(function () use ($validated, $userId) {
+        $invoice = DB::transaction(function () use ($validated, $billingType, $userId) {
             $totalAmountBeforeGst = 0;
             $itemsData            = [];
 
@@ -383,14 +368,17 @@ class PaymentController extends Controller
             }
 
             $inv = Invoice::create([
-                'project_finance_id' => $validated['project_finance_id'],
-                'invoice_number'     => $validated['invoice_number'],
-                'invoice_date'       => $validated['invoice_date'],
-                'due_date'           => $validated['due_date'] ?? null,
-                'amount_before_gst'  => round($totalAmountBeforeGst, 2),
-                'gst_percentage'     => $validated['gst_percentage'] ?? 18.00,
-                'description'        => $validated['description'] ?? null,
-                'created_by'         => $userId,
+                'project_finance_id'   => $billingType === 'external_design' ? null : $validated['project_finance_id'],
+                'billing_type'         => $billingType,
+                'design_ticket_id'     => $billingType === 'external_design' ? (int) $validated['design_ticket_id'] : null,
+                'external_client_name' => $billingType === 'external_design' ? trim($validated['external_client_name']) : null,
+                'invoice_number'       => $validated['invoice_number'],
+                'invoice_date'         => $validated['invoice_date'],
+                'due_date'             => $validated['due_date'] ?? null,
+                'amount_before_gst'    => round($totalAmountBeforeGst, 2),
+                'gst_percentage'       => $validated['gst_percentage'] ?? 18.00,
+                'description'          => $validated['description'] ?? null,
+                'created_by'           => $userId,
             ]);
 
             foreach ($itemsData as $itemData) {
@@ -401,6 +389,7 @@ class PaymentController extends Controller
         });
 
         $invoice->load(['items', 'projectFinance.project', 'clientPayments']);
+        $this->financeService->attachDesignTicketMetadata([$invoice]);
 
         return response()->json(['message' => 'Invoice created successfully', 'invoice' => $invoice]);
     }
@@ -415,24 +404,59 @@ class PaymentController extends Controller
         }
 
         $validated = $request->validate([
-            'student_id'   => 'required|integer|exists:users,id',
-            'amount'       => 'required|numeric|min:0.01',
-            'payment_date' => 'required|date',
-            'notes'        => 'nullable|string|max:255',
+            'student_id'       => 'required|integer|exists:users,id',
+            'project_id'       => 'nullable|integer|exists:projects,id',
+            'design_ticket_id' => 'nullable|integer|exists:design_tickets,id',
+            'amount'           => 'required|numeric|min:0.01',
+            'payment_date'     => 'required|date',
+            'notes'            => 'nullable|string|max:255',
         ]);
+
+        $projectId = isset($validated['project_id']) ? (int) $validated['project_id'] : null;
+        $designTicketId = isset($validated['design_ticket_id']) ? (int) $validated['design_ticket_id'] : null;
+
+        if ($projectId !== null && $designTicketId !== null) {
+            return response()->json([
+                'message' => 'Select either a Project or an External Design Ticket as the funding source, not both.'
+            ], 422);
+        }
+
+        if ($projectId !== null) {
+            $project = Project::find($projectId);
+            if (!$project) {
+                return response()->json(['message' => 'Project not found.'], 422);
+            }
+            $check = $this->financeService->validateProjectForFinancialWrite($project);
+            if (!$check['valid']) {
+                return response()->json(['message' => $check['message']], $check['http_status']);
+            }
+        }
+
+        if ($designTicketId !== null) {
+            $ticket = DB::table('design_tickets')->where('id', $designTicketId)->first();
+            if (!$ticket || $ticket->project_id !== null) {
+                return response()->json([
+                    'message' => 'External Design ticket payouts must reference a standalone design ticket not linked to an ERP project.'
+                ], 422);
+            }
+        }
 
         $result = $this->financeService->recordDesignPayment(
             (int) $validated['student_id'],
             (float) $validated['amount'],
             $validated['payment_date'],
             $validated['notes'] ?? null,
-            $this->currentUserId($request)
+            $this->currentUserId($request),
+            $projectId,
+            $designTicketId
         );
 
         return response()->json([
-            'message' => 'Design payroll payment recorded successfully.',
-            'payment' => $result['payment'],
-            'budget'  => $result['budget'],
+            'message'             => 'Design payroll payment recorded successfully.',
+            'payment'             => $result['payment'],
+            'budget'              => $result['budget'],
+            'design_budget_check' => $result['design_budget_check'],
+            'design_ticket_check' => $result['design_ticket_check'],
         ], 201);
     }
 }

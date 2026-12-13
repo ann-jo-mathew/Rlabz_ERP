@@ -83,19 +83,46 @@ class FinanceService {
   }
 
   async getTransactions(params = {}) {
-    let query = '';
-    if (typeof params === 'object' && params !== null) {
+    const requestParams = typeof params === 'object' && params !== null ? params : {};
+    const hasPageParam = Object.prototype.hasOwnProperty.call(requestParams, 'page');
+    const perPage = Object.prototype.hasOwnProperty.call(requestParams, 'per_page')
+      ? requestParams.per_page
+      : 500;
+
+    const fetchPage = async (page) => {
       const sp = new URLSearchParams();
-      Object.entries(params).forEach(([k, v]) => {
+      Object.entries(requestParams).forEach(([k, v]) => {
+        if (k === 'page') return;
         if (v !== undefined && v !== null && v !== '') {
           sp.append(k, v);
         }
       });
-      const qs = sp.toString();
-      if (qs) query = `?${qs}`;
+      if (perPage !== undefined && perPage !== null && perPage !== '') {
+        sp.set('per_page', perPage);
+      }
+      sp.set('page', page);
+      const res = await this._fetch(`/finance/transactions?${sp.toString()}`);
+      return { res, rows: this._extractArray(res) };
+    };
+
+    const firstPage = hasPageParam ? Number(requestParams.page) || 1 : 1;
+    const first = await fetchPage(firstPage);
+    const lastPage = Number(first.res?.pagination?.last_page) || firstPage;
+    if (hasPageParam || lastPage <= firstPage) {
+      return first.rows;
     }
-    const res = await this._fetch(`/finance/transactions${query}`);
-    return this._extractArray(res);
+
+    const rows = first.rows.slice();
+    for (let page = firstPage + 1; page <= lastPage; page += 5) {
+      const pageRequests = [];
+      for (let nextPage = page; nextPage <= Math.min(page + 4, lastPage); nextPage++) {
+        pageRequests.push(fetchPage(nextPage));
+      }
+      const results = await Promise.all(pageRequests);
+      results.forEach(result => rows.push(...result.rows));
+    }
+
+    return rows;
   }
   
   async addProjectFinance(data) {
@@ -122,12 +149,17 @@ class FinanceService {
     return this._fetch('/finance/maintenance-charges', { method: 'POST', body: JSON.stringify(data) });
   }
 
-  async addMarketingExpense(data) {
-    return this._fetch('/finance/marketing-expenses', { method: 'POST', body: JSON.stringify(data) });
+  async updateProjectDesignBudget(projectId, data) {
+    return this._fetch(`/finance/projects/${projectId}/design-budget`, { method: 'PATCH', body: JSON.stringify(data) });
   }
 
   async createInvoice(data) {
     return this._fetch('/finance/invoices', { method: 'POST', body: JSON.stringify(data) });
+  }
+
+  async getExternalDesignTickets() {
+    const res = await this._fetch('/finance/design-tickets');
+    return this._extractArray(res);
   }
 
   async getBillingLimits(projectId, options = {}) {
@@ -139,14 +171,15 @@ class FinanceService {
       overhead_budget: 0,
       consumed_overhead: 0,
       remaining_overhead: 0,
-      marketing_budget: 0,
+      design_payroll_budget: 0,
+      consumed_design_payroll: 0,
+      remaining_design_payroll_budget: 0,
       student_allocation: 0,
       consumed_student_payroll: 0,
       remaining_student_allocation: 0,
       faculty_allocation: 0,
       consumed_faculty_payroll: 0,
       remaining_faculty_allocation: 0,
-      marketing_expenses: [],
       hosting_charges: [],
       maintenance_charges: []
     };
@@ -196,10 +229,6 @@ class FinanceService {
     };
   }
 
-  async addDesignBudget(data) {
-    return this._fetch('/finance/design-budget', { method: 'POST', body: JSON.stringify(data) });
-  }
-
   async getDesignRates() {
     return await this._fetch('/finance/design-rates') || { rates: [], history: [] };
   }
@@ -208,12 +237,25 @@ class FinanceService {
     return this._fetch('/finance/design-rates', { method: 'POST', body: JSON.stringify(data) });
   }
 
-  async getDesignPayments() {
-    return await this._fetch('/finance/design-payments') || {
+  async getDesignPayments(filter = null) {
+    let url = '/finance/design-payments';
+    if (filter !== null && filter !== '' && filter !== 'All') {
+      const filterStr = String(filter);
+      if (filterStr === 'external_design') {
+        url = '/finance/design-payments?scope=external_design';
+      } else if (filterStr.startsWith('ticket:')) {
+        const tid = filterStr.slice('ticket:'.length);
+        url = `/finance/design-payments?design_ticket_id=${encodeURIComponent(tid)}`;
+      } else {
+        url = `/finance/design-payments?project_id=${encodeURIComponent(filterStr)}`;
+      }
+    }
+    return await this._fetch(url) || {
       students: [],
       budget: { total_allocated: 0, total_paid: 0, remaining_budget: 0, history: [] },
       rates: [],
-      eligible_designers: []
+      eligible_designers: [],
+      external_design_pools: []
     };
   }
 
