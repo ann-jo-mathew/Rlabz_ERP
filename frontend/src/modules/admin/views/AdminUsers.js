@@ -160,26 +160,26 @@ export function AdminUsers(route, router) {
       </div>
 
       <!-- Stat Cards Strip -->
-      <div class="admin-stat-grid">
-        <div class="admin-stat-card card-primary">
-          <div class="stat-label">Total Users</div>
-          <div class="stat-value">${stats.total_users}</div>
-          <div class="stat-meta">Enterprise directory accounts</div>
+      <div class="fin-kpi-strip">
+        <div class="fin-kpi-card dark-green">
+          <div class="kpi-label">Total Users</div>
+          <div class="kpi-value">${stats.total_users}</div>
+          <div class="kpi-sub">Enterprise directory accounts</div>
         </div>
-        <div class="admin-stat-card card-active">
-          <div class="stat-label">Active Users</div>
-          <div class="stat-value">${stats.active_users}</div>
-          <div class="stat-meta">Operational login access</div>
+        <div class="fin-kpi-card blue">
+          <div class="kpi-label">Active Users</div>
+          <div class="kpi-value">${stats.active_users}</div>
+          <div class="kpi-sub">Operational login access</div>
         </div>
-        <div class="admin-stat-card card-suspended">
-          <div class="stat-label">Suspended Accounts</div>
-          <div class="stat-value">${stats.suspended_users}</div>
-          <div class="stat-meta">Tokens and logins blocked</div>
+        <div class="fin-kpi-card danger">
+          <div class="kpi-label">Suspended Accounts</div>
+          <div class="kpi-value">${stats.suspended_users}</div>
+          <div class="kpi-sub">Tokens and logins blocked</div>
         </div>
-        <div class="admin-stat-card card-roles">
-          <div class="stat-label">System Roles</div>
-          <div class="stat-value">${Object.keys(stats.roles_breakdown || {}).length}</div>
-          <div class="stat-meta">From Student to Super Admin</div>
+        <div class="fin-kpi-card purple">
+          <div class="kpi-label">System Roles</div>
+          <div class="kpi-value">${Object.keys(stats.roles_breakdown || {}).length}</div>
+          <div class="kpi-sub">From Student to Super Admin</div>
         </div>
       </div>
 

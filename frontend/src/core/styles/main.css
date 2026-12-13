@@ -312,6 +312,51 @@ body {
   overflow-y: auto;
 }
 
+.sidebar-nav,
+.sidebar-nav-container,
+.design-sidebar-nav,
+.finance-sidebar-nav {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+
+.sidebar-nav::-webkit-scrollbar,
+.sidebar-nav-container::-webkit-scrollbar,
+.design-sidebar-nav::-webkit-scrollbar,
+.finance-sidebar-nav::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.sidebar-nav::-webkit-scrollbar-track,
+.sidebar-nav-container::-webkit-scrollbar-track,
+.design-sidebar-nav::-webkit-scrollbar-track,
+.finance-sidebar-nav::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sidebar-nav::-webkit-scrollbar-thumb,
+.sidebar-nav-container::-webkit-scrollbar-thumb,
+.design-sidebar-nav::-webkit-scrollbar-thumb,
+.finance-sidebar-nav::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+}
+
+.sidebar-nav::-webkit-scrollbar-thumb:hover,
+.sidebar-nav-container::-webkit-scrollbar-thumb:hover,
+.design-sidebar-nav::-webkit-scrollbar-thumb:hover,
+.finance-sidebar-nav::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.38);
+}
+
+.sidebar-nav::-webkit-scrollbar-button,
+.sidebar-nav-container::-webkit-scrollbar-button,
+.design-sidebar-nav::-webkit-scrollbar-button,
+.finance-sidebar-nav::-webkit-scrollbar-button {
+  display: none;
+}
+
 .sidebar-nav ul {
   list-style: none;
   display: flex;
@@ -420,6 +465,40 @@ body {
   font-size: 1.1rem;
   font-weight: 700;
   color: var(--text-main);
+}
+
+.global-nav-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  margin-right: 4px;
+}
+
+.global-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 9999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-main, #0f172a);
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+}
+
+.global-nav-btn:hover:not(:disabled) {
+  background: #f1f5f9;
+  border-color: var(--border-color, #e2e8f0);
+  color: var(--primary, #0f766e);
+}
+
+.global-nav-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 
 .user-profile {
@@ -1610,6 +1689,11 @@ body .swal2-popup.swal2-toast .swal2-timer-progress-bar {
     font-size: 0.82rem !important;
   }
 
+  .global-nav-btn {
+    width: 28px !important;
+    height: 28px !important;
+  }
+
   .user-profile {
     padding: 3px 6px !important;
     gap: 4px !important;
@@ -1677,3 +1761,175 @@ body .swal2-popup.swal2-toast .swal2-timer-progress-bar {
     min-height: 40px;
   }
 }
+
+/* ==========================================================================
+   SHARED ERP FINANCE KPI CARD STANDARD
+   Authoritative visual card system shared across Finance and all ERP modules.
+   ========================================================================== */
+.fin-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 1rem;
+  margin-bottom: 2rem;
+}
+
+@media (max-width: 1100px) { .fin-kpi-strip { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 600px)  { .fin-kpi-strip { grid-template-columns: 1fr; } }
+
+.fin-kpi-card,
+.design-kpi-card,
+.coordinator-kpi-card,
+.director-kpi-card,
+.student-dash-kpi-card,
+.student-wl-kpi-card,
+.student-rep-kpi-card,
+.student-cert-kpi-card,
+.student-meet-kpi-card,
+.student-git-kpi-card,
+.student-comm-kpi-card,
+.student-proj-kpi-card {
+  border-radius: var(--radius-lg, 16px);
+  padding: 1.4rem 1.6rem;
+  color: #ffffff;
+  position: relative;
+  overflow: hidden;
+  border: none;
+  transition: var(--transition, all 0.25s cubic-bezier(0.4, 0, 0.2, 1));
+}
+
+.fin-kpi-card:hover,
+.design-kpi-card:hover,
+.coordinator-kpi-card:hover,
+.director-kpi-card:hover,
+.student-dash-kpi-card:hover,
+.student-wl-kpi-card:hover,
+.student-rep-kpi-card:hover,
+.student-cert-kpi-card:hover,
+.student-meet-kpi-card:hover,
+.student-git-kpi-card:hover,
+.student-comm-kpi-card:hover,
+.student-proj-kpi-card:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--shadow-lg, 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -4px rgba(0, 0, 0, 0.1));
+}
+
+.fin-kpi-card::after,
+.design-kpi-card::after,
+.coordinator-kpi-card::after,
+.director-kpi-card::after,
+.student-dash-kpi-card::after,
+.student-wl-kpi-card::after,
+.student-rep-kpi-card::after,
+.student-cert-kpi-card::after,
+.student-meet-kpi-card::after,
+.student-git-kpi-card::after,
+.student-comm-kpi-card::after,
+.student-proj-kpi-card::after {
+  content: '';
+  position: absolute;
+  top: -30px;
+  right: -30px;
+  width: 110px;
+  height: 110px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+  background-image: none;
+  pointer-events: none;
+}
+
+.fin-kpi-card .kpi-label,
+.design-kpi-card .kpi-lbl {
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.85;
+  margin-bottom: 0.4rem;
+  color: #ffffff;
+}
+
+.fin-kpi-card .kpi-value,
+.design-kpi-card .kpi-num {
+  font-size: 1.85rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  color: #ffffff;
+}
+
+.fin-kpi-card .kpi-sub,
+.design-kpi-card .kpi-sub {
+  font-size: 0.78rem;
+  opacity: 0.78;
+  margin-top: 0.35rem;
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.fin-kpi-card .fin-kpi-icon-badge {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+/* Shared Finance Gradient Palette */
+.fin-kpi-card.primary    { background: linear-gradient(135deg, var(--teal-500, #009688), var(--teal-600, #00897B)); }
+.fin-kpi-card.blue,
+.kpi-blue-fin,
+.director-kpi-card.kpi-blue { background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 100%); box-shadow: 0 4px 14px rgba(37, 99, 235, 0.25); }
+.fin-kpi-card.dark-green,
+.coordinator-kpi-card.kpi-primary,
+.director-kpi-card.kpi-sidebar-primary,
+.student-dash-kpi-card.kpi-sidebar-primary,
+.student-wl-kpi-card.kpi-sidebar-primary,
+.student-rep-kpi-card.kpi-sidebar-primary,
+.student-cert-kpi-card.kpi-sidebar-primary,
+.student-meet-kpi-card.kpi-sidebar-primary,
+.student-git-kpi-card.kpi-sidebar-primary,
+.student-comm-kpi-card.kpi-sidebar-primary,
+.student-proj-kpi-card.kpi-sidebar-primary { background: linear-gradient(135deg, #064e3b 0%, #059669 100%); box-shadow: 0 4px 14px rgba(5, 150, 105, 0.25); }
+.fin-kpi-card.teal,
+.coordinator-kpi-card.kpi-teal,
+.director-kpi-card.kpi-teal,
+.student-dash-kpi-card.kpi-teal { background: linear-gradient(135deg, #00897B, #00796B); box-shadow: 0 4px 14px rgba(0, 137, 123, 0.22); }
+.fin-kpi-card.indigo,
+.coordinator-kpi-card.kpi-indigo,
+.director-kpi-card.kpi-indigo,
+.student-dash-kpi-card.kpi-indigo,
+.student-wl-kpi-card.kpi-indigo,
+.student-rep-kpi-card.kpi-indigo,
+.student-cert-kpi-card.kpi-indigo,
+.student-meet-kpi-card.kpi-indigo,
+.student-git-kpi-card.kpi-indigo,
+.student-comm-kpi-card.kpi-indigo,
+.student-proj-kpi-card.kpi-indigo { background: linear-gradient(135deg, #6366f1, #4f46e5); box-shadow: 0 4px 14px rgba(99, 102, 241, 0.22); }
+.fin-kpi-card.purple,
+.student-dash-kpi-card.kpi-purple,
+.student-wl-kpi-card.kpi-purple,
+.student-rep-kpi-card.kpi-purple,
+.student-cert-kpi-card.kpi-purple,
+.student-meet-kpi-card.kpi-purple,
+.student-git-kpi-card.kpi-purple,
+.student-comm-kpi-card.kpi-purple,
+.student-proj-kpi-card.kpi-purple { background: linear-gradient(135deg, #a855f7, #9333ea); box-shadow: 0 4px 14px rgba(168, 85, 247, 0.22); }
+.fin-kpi-card.warning,
+.coordinator-kpi-card.kpi-amber,
+.director-kpi-card.kpi-amber,
+.student-dash-kpi-card.kpi-amber,
+.student-wl-kpi-card.kpi-amber,
+.student-rep-kpi-card.kpi-amber,
+.student-cert-kpi-card.kpi-amber,
+.student-meet-kpi-card.kpi-amber,
+.student-git-kpi-card.kpi-amber,
+.student-comm-kpi-card.kpi-amber,
+.student-proj-kpi-card.kpi-amber { background: linear-gradient(135deg, #f59e0b, #d97706); box-shadow: 0 4px 14px rgba(245, 158, 11, 0.22); }
+.fin-kpi-card.danger,
+.coordinator-kpi-card.kpi-crimson,
+.director-kpi-card.kpi-crimson,
+.student-dash-kpi-card.kpi-crimson { background: linear-gradient(135deg, #ef4444, #dc2626); box-shadow: 0 4px 14px rgba(239, 68, 68, 0.22); }
+

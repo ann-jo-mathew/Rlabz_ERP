@@ -43,7 +43,7 @@ async function apiFetch(path, options = {}) {
   
   if (!response.ok) {
     const err = await response.json().catch(() => ({}));
-    throw new Error(err.error || response.statusText);
+    throw new Error(err.error || err.message || response.statusText);
   }
   
   return response.json();
@@ -112,7 +112,8 @@ export async function ensureDataLoaded(force = false) {
     cachedChatMessages = [];
     for (const proj of cachedProjects) {
       try {
-        const msgs = await apiFetch(`/student/chats/${proj.id}`);
+        const res = await apiFetch(`/student/chats/${proj.id}`);
+        const msgs = Array.isArray(res) ? res : (res?.messages || res?.data || []);
         const mappedMsgs = msgs.map(m => ({
           project: proj.title,
           sender: m.sender,
@@ -415,7 +416,7 @@ export async function updateTaskGithub(taskId, githubRepositoryId, githubPrUrl) 
 export async function fetchLiveChatMessages(projectId, type = 'individual') {
   try {
     const res = await apiFetch(`/student/chats/${projectId}?type=${type}`);
-    return Array.isArray(res) ? res : (res.messages || []);
+    return Array.isArray(res) ? res : (res?.messages || res?.data || []);
   } catch (err) {
     console.error(`Error loading live chat for project ${projectId}:`, err);
     return [];

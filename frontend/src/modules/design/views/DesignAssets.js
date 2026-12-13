@@ -1,6 +1,7 @@
 import { API_BASE } from '@/core/config/api.js';
 import { updateDesignSidebar } from '../layouts/DesignLayout.js';
 import { renderPagination, setupPaginationListeners } from '../utils/pagination.js';
+import { resolveMediaUrl, renderProjectBadge } from '../utils/ticketModal.js';
 import Swal from 'sweetalert2';
 import '../design.css';
 
@@ -134,7 +135,7 @@ export async function DesignAssets(route, router) {
             <div class="fin-asset-card" style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 1px 3px rgba(0,0,0,0.04); transition: transform 0.2s ease, box-shadow 0.2s ease; width: 100%; box-sizing: border-box;">
               <!-- Card Thumbnail Preview (175px height, object-fit: cover, elegant overlays) -->
               <div style="height: 175px; background: #0f172a; position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center;">
-                <img src="${a.preview_url || 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=600'}" alt="${a.title}" onerror="this.onerror=null; this.src='https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=600';" style="width: 100%; height: 100%; object-fit: cover; opacity: 0.95; transition: transform 0.3s ease;">
+                <img src="${resolveMediaUrl(a.preview_url) || 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=600'}" alt="${a.title}" onerror="this.onerror=null; this.src='https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=600';" style="width: 100%; height: 100%; object-fit: cover; opacity: 0.95; transition: transform 0.3s ease;">
                 <span style="position: absolute; top: 10px; right: 10px; background: rgba(15, 23, 42, 0.85); color: #ffffff; font-size: 0.68rem; font-weight: 700; padding: 3px 8px; border-radius: 9999px; backdrop-filter: blur(4px); border: 1px solid rgba(255,255,255,0.15);">
                   Reused ${a.usage_count || 0}x
                 </span>
@@ -158,11 +159,7 @@ export async function DesignAssets(route, router) {
                   <span class="asset-brand-badge" style="font-size: 0.7rem; padding: 2px 7px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
                     🎨 ${a.brand_kit_name || 'RLabZ Brand'}
                   </span>
-                  ${a.project_title ? `
-                    <span class="asset-project-badge" style="font-size: 0.7rem; padding: 2px 7px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-                      📁 ${a.project_title}
-                    </span>
-                  ` : ''}
+                  ${(a.project_relation_type || a.project_title) ? renderProjectBadge(a, { compact: true }) : ''}
                 </div>
 
                 <!-- Clean Card Action Area -->
@@ -174,7 +171,7 @@ export async function DesignAssets(route, router) {
                     Clone
                   </button>
                   ${(a.deliverable_url || a.source_file_url) ? `
-                    <a href="${a.deliverable_url || a.source_file_url}" download target="_blank" class="fin-btn outline sm" style="padding: 5px 10px; font-size: 0.76rem; text-decoration: none;" title="Export Deliverable">
+                    <a href="${resolveMediaUrl(a.deliverable_url || a.source_file_url)}" download target="_blank" class="fin-btn outline sm" style="padding: 5px 10px; font-size: 0.76rem; text-decoration: none;" title="Export Deliverable">
                       Export
                     </a>
                   ` : ''}
@@ -234,7 +231,7 @@ export async function DesignAssets(route, router) {
         if (!a) return;
 
         const isVideo = a.work_type === 'video_motion' || (a.deliverable_url && a.deliverable_url.match(/\.(mp4|webm|mov|ogg|m4v)$/i)) || (a.preview_url && a.preview_url.match(/\.(mp4|webm|mov|ogg|m4v)$/i));
-        const mediaSource = a.preview_url || a.deliverable_url || 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=1000';
+        const mediaSource = resolveMediaUrl(a.preview_url || a.deliverable_url) || 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=1000';
 
         Swal.fire({
           title: a.title,
@@ -264,7 +261,7 @@ export async function DesignAssets(route, router) {
               </div>
               <div style="display:flex; gap:8px; margin-top:8px;">
                 ${(a.deliverable_url || a.source_file_url) ? `
-                  <a href="${a.deliverable_url || a.source_file_url}" download target="_blank" class="fin-btn primary sm" style="flex:1; justify-content:center;">
+                  <a href="${resolveMediaUrl(a.deliverable_url || a.source_file_url)}" download target="_blank" class="fin-btn primary sm" style="flex:1; justify-content:center;">
                     Export Deliverable File
                   </a>
                 ` : ''}

@@ -1,5 +1,8 @@
 import { API_BASE } from '@/core/config/api.js';
+import { authStore } from '@/core/stores/auth.js';
 import { updateDesignSidebar } from '../layouts/DesignLayout.js';
+import { renderBrandAssetGalleryHtml, wireBrandAssetGallery } from '../utils/ticketModal.js';
+import { enrichColorEntry, normalizeTypographyList, renderTypographyPreviewCard, openBrandKitEditorModal, generateBrandKitCss, formatBrandKitDetailsText, copyTextToClipboard } from '../utils/brandKitHelpers.js';
 import Swal from 'sweetalert2';
 import '../design.css';
 
@@ -11,6 +14,9 @@ export async function DesignBrandKit(route, router) {
 
   const token = localStorage.getItem('token');
   const headers = token ? { Authorization: `Bearer ${token}` } : {};
+  const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+  const activeRole = String(authStore?.role || storedUser?.role || '').toLowerCase();
+  const canManageBrandKits = ['design_head', 'admin'].includes(activeRole);
 
   let brandKitData = null;
   let selectedBrandKitKey = 'rlabz_core';
@@ -81,33 +87,35 @@ export async function DesignBrandKit(route, router) {
               <input type="text" id="brand-search-input" class="fin-input" placeholder="Search brand tokens or assets..." value="${brandSearchQuery}">
             </div>
 
-            <button class="fin-btn primary" id="btn-add-brand-kit">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-              + Add Brand Kit
-            </button>
+            ${canManageBrandKits ? `
+              <button class="fin-btn primary" id="btn-add-brand-kit">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                + Add Brand Kit
+              </button>
+            ` : ''}
           </div>
         </div>
 
         <!-- Kit Selector Switcher Pills -->
         <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 1.5rem;">
           ${kits.map(k => `
-            <button class="brand-kit-pill ${k.id === selectedBrandKitKey ? 'active' : ''}" data-kit-id="${k.id}">
+            <button class="brand-kit-pill ${k.id === selectedBrandKitKey ? 'active' : ''}" data-kit-id="${k.id}" style="${k.is_active === false ? 'opacity: 0.72; border-style: dashed;' : ''}">
               <span>🎨</span>
               <span>${k.name}</span>
-              ${k.is_active === false ? '<span style="font-size:0.68rem; opacity:0.8; margin-left:4px;">(Inactive)</span>' : ''}
+              ${k.is_active === false ? '<span style="font-size:0.68rem; background:#fef3c7; color:#92400e; padding:1px 6px; border-radius:9999px; margin-left:4px; font-weight:700;">Archived</span>' : ''}
             </button>
           `).join('')}
         </div>
 
         <!-- Active Brand Kit Banner & Governance Controls -->
-        <div style="background: linear-gradient(135deg, #064e3b, #059669); color: #ffffff; border-radius: 14px; padding: 1.75rem; margin-bottom: 1.5rem; display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 1.25rem;">
+        <div style="background: ${b.is_active !== false ? 'linear-gradient(135deg, #064e3b, #059669)' : 'linear-gradient(135deg, #334155, #475569)'}; color: #ffffff; border-radius: 14px; padding: 1.75rem; margin-bottom: 1.5rem; display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 1.25rem;">
           <div style="flex: 1; min-width: 280px;">
             <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 0.5rem; flex-wrap: wrap;">
               <span style="background: rgba(255,255,255,0.2); padding: 3px 10px; border-radius: 9999px; font-size: 0.74rem; font-weight: 700; text-transform: uppercase;">
                 ${isCoreKit ? 'Default Master Brand Kit' : 'Institutional / Client Brand'}
               </span>
-              <span style="background: ${b.is_active !== false ? 'rgba(16, 185, 129, 0.35)' : 'rgba(239, 68, 68, 0.4)'}; padding: 3px 10px; border-radius: 9999px; font-size: 0.74rem; font-weight: 700;">
-                ${b.is_active !== false ? '● Active' : '● Inactive'}
+              <span style="background: ${b.is_active !== false ? 'rgba(16, 185, 129, 0.35)' : 'rgba(245, 158, 11, 0.35)'}; padding: 3px 10px; border-radius: 9999px; font-size: 0.74rem; font-weight: 700;">
+                ${b.is_active !== false ? '● Active' : '● Archived (Hidden from new requests)'}
               </span>
               <span style="font-size: 0.78rem; opacity: 0.9;">
                 Client/Institution: <strong>${b.institution_or_client || b.applicable_entity || 'RLabZ Global'}</strong>
@@ -123,23 +131,30 @@ export async function DesignBrandKit(route, router) {
           </div>
 
           <div style="display: flex; flex-direction: column; gap: 8px; align-items: flex-end;">
-            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: flex-end;">
               ${b.brandingPortalUrl ? `
-                <a href="${b.brandingPortalUrl}" target="_blank" class="design-btn" style="background: #ffffff; color: #065f46; font-weight: 700; padding: 0.55rem 1rem; font-size: 0.82rem;">
+                <a href="${b.brandingPortalUrl}" target="_blank" class="design-btn" style="background: #ffffff; color: #065f46; font-weight: 700; padding: 0.5rem 0.95rem; font-size: 0.82rem; text-decoration: none; border-radius: 8px; box-shadow: 0 1px 2px rgba(0,0,0,0.12);">
                   Official Branding Portal ↗
                 </a>
               ` : ''}
-              <button class="design-btn" id="btn-edit-active-brand" style="background: rgba(255,255,255,0.2); color: #ffffff; border: 1px solid rgba(255,255,255,0.3); font-weight: 600; padding: 0.55rem 1rem; font-size: 0.82rem;">
-                ✏️ Edit Guidelines
-              </button>
-              ${!isCoreKit ? `
-                <button class="design-btn" id="btn-toggle-active-status" style="background: ${b.is_active !== false ? 'rgba(239, 68, 68, 0.25)' : 'rgba(16, 185, 129, 0.25)'}; color: #ffffff; border: 1px solid rgba(255,255,255,0.3); font-weight: 600; padding: 0.55rem 1rem; font-size: 0.82rem;">
-                  ${b.is_active !== false ? 'Deactivate Kit' : 'Activate Kit'}
+              ${canManageBrandKits ? `
+                <button type="button" class="design-btn" id="btn-edit-active-brand" title="Edit Brand Kit details, colors, and typography" style="background: rgba(255,255,255,0.18); color: #ffffff; border: 1px solid rgba(255,255,255,0.4); font-weight: 600; padding: 0.5rem 0.95rem; font-size: 0.82rem; border-radius: 8px;">
+                  ✏️ Edit
+                </button>
+                <button type="button" class="design-btn" id="btn-toggle-active-status" title="${isCoreKit ? 'Default master Brand Kit cannot be archived' : (b.is_active !== false ? 'Hide from new requests while preserving historical tickets' : 'Make this Brand Kit selectable for new requests again')}" style="background: ${b.is_active !== false ? '#d97706' : '#10b981'}; color: #ffffff; border: 1px solid ${b.is_active !== false ? '#fbbf24' : '#6ee7b7'}; font-weight: 700; padding: 0.5rem 0.95rem; font-size: 0.82rem; border-radius: 8px; ${isCoreKit ? 'opacity: 0.6;' : ''}">
+                  ${b.is_active !== false ? '📦 Archive Kit' : '♻️ Restore Kit'}
+                </button>
+                <button type="button" class="design-btn" id="btn-delete-active-brand" title="${isCoreKit ? 'Default master Brand Kit cannot be deleted' : 'Permanently delete (only allowed if unused by any ticket or asset)'}" style="background: #dc2626; color: #ffffff; border: 1px solid #fca5a5; font-weight: 700; padding: 0.5rem 0.95rem; font-size: 0.82rem; border-radius: 8px; ${isCoreKit ? 'opacity: 0.6;' : ''}">
+                  🗑️ Delete Kit
                 </button>
               ` : ''}
             </div>
-            <div style="font-size: 0.72rem; opacity: 0.75; text-align: right;">
-              ${isCoreKit ? 'Master RLabZ brand kit is system protected' : 'External client identity kit'}
+            <div style="font-size: 0.72rem; opacity: 0.85; text-align: right; max-width: 420px; line-height: 1.35;">
+              ${isCoreKit
+                ? 'Master RLabZ brand kit is system protected'
+                : (canManageBrandKits
+                    ? 'Archive hides from new requests & keeps history · Delete permanently removes unused kits'
+                    : 'External client identity kit')}
             </div>
           </div>
         </div>
@@ -160,32 +175,66 @@ export async function DesignBrandKit(route, router) {
         </div>
 
         <div class="brand-swatches-grid">
-          ${filteredColors.map(c => `
-            <div class="brand-swatch-box">
-              <div class="swatch-color-header" style="background: ${c.hex};"></div>
-              <div class="swatch-info-body">
-                <div class="swatch-name">${c.name}</div>
-                <div class="swatch-hex">${c.hex} · ${c.token || 'Hex'}</div>
-                <p style="font-size: 0.75rem; color: #64748b; margin: 0.35rem 0 0 0;">${c.usage}</p>
+          ${filteredColors.map(rawC => {
+            const c = enrichColorEntry(rawC);
+            return `
+              <div class="brand-swatch-box">
+                <div class="swatch-color-header" style="background: ${c.hex};"></div>
+                <div class="swatch-info-body">
+                  <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 4px;">
+                    <div class="swatch-name" style="margin: 0;">${c.name}</div>
+                    <span class="fin-badge neutral" style="font-size: 0.68rem;">${c.token}</span>
+                  </div>
+                  <div style="font-family: ui-monospace, monospace; font-size: 0.72rem; color: #334155; display: flex; flex-direction: column; gap: 2px;">
+                    <div><strong>HEX:</strong> ${c.hex}</div>
+                    <div><strong>RGB:</strong> ${c.rgb}</div>
+                    <div><strong>HSL:</strong> ${c.hsl}</div>
+                  </div>
+                  ${c.usage ? `<p style="font-size: 0.75rem; color: #64748b; margin: 0.45rem 0 0 0;">${c.usage}</p>` : ''}
+                  <div style="display: flex; gap: 4px; flex-wrap: wrap; margin-top: 0.6rem; padding-top: 0.5rem; border-top: 1px solid #f1f5f9;">
+                    <button type="button" class="design-btn design-btn-secondary design-btn-sm btn-copy-color-token" data-copy-val="${c.hex}" data-copy-label="HEX" style="font-size: 0.68rem; padding: 2px 7px;">Copy HEX</button>
+                    <button type="button" class="design-btn design-btn-secondary design-btn-sm btn-copy-color-token" data-copy-val="${c.rgb}" data-copy-label="RGB" style="font-size: 0.68rem; padding: 2px 7px;">Copy RGB</button>
+                    <button type="button" class="design-btn design-btn-secondary design-btn-sm btn-copy-color-token" data-copy-val="${c.hsl}" data-copy-label="HSL" style="font-size: 0.68rem; padding: 2px 7px;">Copy HSL</button>
+                  </div>
+                </div>
               </div>
-            </div>
-          `).join('')}
+            `;
+          }).join('')}
         </div>
 
-        <!-- Typography Guidelines -->
+        <!-- Developer Export & Complete Brand Kit Copy -->
+        <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 1.5rem; margin-bottom: 2rem;">
+          <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem; margin-bottom: 0.9rem;">
+            <div>
+              <h3 style="font-size: 1.1rem; font-weight: 700; margin: 0; color: #0f172a;">Developer Handoff &amp; CSS Export</h3>
+              <p style="margin: 2px 0 0 0; font-size: 0.8rem; color: #64748b;">Copy complete brand specifications or export dynamic CSS custom properties from the saved Brand Kit.</p>
+            </div>
+            <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+              <button type="button" id="btn-copy-brand-details" class="design-btn design-btn-secondary design-btn-sm">📋 Copy Brand Kit Details</button>
+              <button type="button" id="btn-copy-brand-css" class="design-btn design-btn-secondary design-btn-sm">🎨 Copy CSS</button>
+              <button type="button" id="btn-download-brand-css" class="design-btn design-btn-primary design-btn-sm">⬇ Download CSS (.css)</button>
+            </div>
+          </div>
+          <pre style="margin: 0; background: #0f172a; color: #e2e8f0; padding: 1rem; border-radius: 8px; font-family: ui-monospace, monospace; font-size: 0.78rem; line-height: 1.5; overflow-x: auto;">${generateBrandKitCss(b)}</pre>
+        </div>
+
+        <!-- Typography Guidelines & Live Preview -->
         <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 1.5rem; margin-bottom: 2rem;">
           <h3 style="font-size: 1.15rem; font-weight: 700; margin: 0 0 1rem 0; color: #0f172a;">Typography Scale &amp; Rules</h3>
-          <div style="display: grid; gap: 1rem;">
-            ${(b.typography || []).map(ty => `
+          <div style="display: grid; gap: 0.85rem;">
+            ${(b.typography && b.typography.length > 0 ? b.typography : normalizeTypographyList([])).map(ty => `
               <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #f1f5f9; padding-bottom: 0.75rem; flex-wrap: wrap; gap: 8px;">
                 <div>
-                  <strong style="color: #0f172a;">${ty.label}</strong>
-                  <div style="font-size: 0.8rem; color: #64748b;">${ty.family} (${ty.weights})</div>
+                  <strong style="color: #0f172a;">${ty.label || 'Typography'}</strong>
+                  <div style="font-size: 0.82rem; color: #475569; margin-top: 2px;">
+                    ${ty.family || 'Plus Jakarta Sans'}${ty.weights ? ` <span style="color: #64748b;">(${ty.weights})</span>` : ''}
+                  </div>
                 </div>
-                <span style="font-size: 0.8rem; color: #059669; font-weight: 600;">${ty.usage}</span>
+                ${ty.usage ? `<span style="font-size: 0.78rem; color: #059669; font-weight: 600;">${ty.usage}</span>` : ''}
               </div>
             `).join('')}
           </div>
+          ${renderTypographyPreviewCard(b.typography, b.name)}
         </div>
 
         <!-- Logo Usage Rules & Guidelines -->
@@ -216,46 +265,11 @@ export async function DesignBrandKit(route, router) {
 
         <!-- Downloadable Master Kits -->
         <div style="margin-bottom: 2rem;">
-          <h3 style="font-size: 1.15rem; font-weight: 700; margin: 0 0 1rem 0; color: #0f172a;">Downloadable Official Asset Packages</h3>
-          ${(b.downloadableKits && b.downloadableKits.length > 0) ? `
-            <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 1rem;">
-              ${b.downloadableKits.map(k => {
-                const title = (typeof k === 'object' && k && k.title) ? k.title : (typeof k === 'string' ? k : 'Official Asset Package');
-                const format = (typeof k === 'object' && k && k.format) ? k.format : '';
-                const fileSize = (typeof k === 'object' && k && k.file_size) ? k.file_size : '';
-                const meta = [format, fileSize].filter(Boolean).join(' · ') || 'Digital Asset';
-                const isAvailable = Boolean(typeof k === 'object' && k && k.is_available && k.url);
-                const note = (typeof k === 'object' && k && k.note) ? k.note : '';
-                const url = (typeof k === 'object' && k && k.url) ? k.url : null;
-
-                return `
-                  <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 1.25rem; display: flex; flex-direction: column; justify-content: space-between;">
-                    <div>
-                      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
-                        <h4 style="margin: 0 0 0.35rem 0; font-size: 0.95rem; font-weight: 700; color: #0f172a;">${title}</h4>
-                        ${isAvailable ? `<span class="fin-badge success">Verified</span>` : `<span class="fin-badge neutral">Available Soon</span>`}
-                      </div>
-                      <p style="font-size: 0.78rem; color: #64748b; margin: 0;">${meta}</p>
-                      ${note ? `<div style="font-size: 0.72rem; color: #d97706; margin-top: 5px; font-weight: 600;">${note}</div>` : ''}
-                    </div>
-                    ${isAvailable && url ? `
-                      <a href="${url}" download target="_blank" class="fin-btn primary sm" style="margin-top: 1rem; width: 100%; text-align: center; justify-content: center; text-decoration: none;">
-                        Download Asset Package
-                      </a>
-                    ` : `
-                      <button disabled class="fin-btn outline sm" style="margin-top: 1rem; width: 100%; opacity: 0.6; cursor: not-allowed; justify-content: center;">
-                        Pending Upload
-                      </button>
-                    `}
-                  </div>
-                `;
-              }).join('')}
-            </div>
-          ` : `
-            <div style="background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 8px; padding: 2rem; text-align: center; color: #64748b; font-size: 0.85rem;">
-              No downloadable official asset packages uploaded for this brand kit yet.
-            </div>
-          `}
+          <h3 style="font-size: 1.15rem; font-weight: 700; margin: 0 0 0.5rem 0; color: #0f172a;">Downloadable Official Asset Packages</h3>
+          ${renderBrandAssetGalleryHtml(b.downloadableKits, {
+            heading: 'Official Brand Logos & Asset Packages',
+            emptyText: 'No downloadable official asset packages uploaded for this brand kit yet.'
+          })}
         </div>
       </div>
     `;
@@ -264,6 +278,7 @@ export async function DesignBrandKit(route, router) {
   }
 
   function attachEvents() {
+    wireBrandAssetGallery(container);
     container.querySelectorAll('.brand-kit-pill').forEach(btn => {
       btn.addEventListener('click', () => {
         selectedBrandKitKey = btn.dataset.kitId;
@@ -283,92 +298,7 @@ export async function DesignBrandKit(route, router) {
     const addBtn = container.querySelector('#btn-add-brand-kit');
     if (addBtn) {
       addBtn.addEventListener('click', async () => {
-        const { value: formValues } = await Swal.fire({
-          title: 'Add New Brand Kit',
-          width: '650px',
-          html: `
-            <div style="display:flex; flex-direction:column; gap:10px; text-align:left;">
-              <div>
-                <label style="font-size:0.8rem; font-weight:700;">Brand Kit Name <span class="required" style="color: #dc2626; font-weight:800;">*</span></label>
-                <input id="swal-bk-name" class="swal2-input" placeholder="e.g. Acme Health Client Brand Kit" style="margin:0; width:100%;">
-              </div>
-              <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
-                <div>
-                  <label style="font-size:0.8rem; font-weight:700;">Institution / External Client <span class="required" style="color: #dc2626; font-weight:800;">*</span></label>
-                  <input id="swal-bk-client" class="swal2-input" placeholder="e.g. Acme Health Solutions" style="margin:0; width:100%;">
-                </div>
-                <div>
-                  <label style="font-size:0.8rem; font-weight:700;">Applicable Entity / Division</label>
-                  <input id="swal-bk-entity" class="swal2-input" placeholder="e.g. Healthcare & Training" style="margin:0; width:100%;">
-                </div>
-              </div>
-              <div>
-                <label style="font-size:0.8rem; font-weight:700;">Official Branding Portal URL</label>
-                <input id="swal-bk-portal" class="swal2-input" placeholder="https://branding.client.com" style="margin:0; width:100%;">
-              </div>
-              <div>
-                <label style="font-size:0.8rem; font-weight:700;">Brand Description / Overview</label>
-                <textarea id="swal-bk-desc" class="swal2-textarea" placeholder="Describe the identity guidelines, tone of voice, and visual character..." style="margin:0; width:100%; height:70px;"></textarea>
-              </div>
-              <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
-                <div>
-                  <label style="font-size:0.8rem; font-weight:700;">Primary Brand Color (Hex)</label>
-                  <input id="swal-bk-color1" class="swal2-input" value="#1E3A8A" placeholder="#1E3A8A" style="margin:0; width:100%;">
-                </div>
-                <div>
-                  <label style="font-size:0.8rem; font-weight:700;">Secondary Accent Color (Hex)</label>
-                  <input id="swal-bk-color2" class="swal2-input" value="#3B82F6" placeholder="#3B82F6" style="margin:0; width:100%;">
-                </div>
-              </div>
-            </div>
-          `,
-          focusConfirm: false,
-          showCancelButton: true,
-          confirmButtonText: 'Create Brand Kit',
-          confirmButtonColor: '#059669',
-          preConfirm: () => {
-            const name = document.getElementById('swal-bk-name').value.trim();
-            const client = document.getElementById('swal-bk-client').value.trim();
-            const portal = document.getElementById('swal-bk-portal').value.trim();
-
-            if (!name) {
-              Swal.showValidationMessage('Brand Kit Name is required');
-              return false;
-            }
-            if (portal && !portal.match(/^https?:\/\//i)) {
-              Swal.showValidationMessage('Branding portal URL must be a valid URL starting with http:// or https://');
-              return false;
-            }
-
-            const color1 = document.getElementById('swal-bk-color1').value.trim() || '#1E3A8A';
-            const color2 = document.getElementById('swal-bk-color2').value.trim() || '#3B82F6';
-
-            return {
-              name,
-              institution_or_client: client || 'Internal / RLabZ',
-              applicable_entity: document.getElementById('swal-bk-entity').value.trim() || client || 'RLabZ Global',
-              branding_portal_url: portal || null,
-              description: document.getElementById('swal-bk-desc').value.trim() || 'Custom institutional brand guidelines and assets.',
-              brand_colors: [
-                { name: 'Primary Identity', hex: color1, token: 'Primary', usage: 'Dominant headers, key brand buttons, and hero elements' },
-                { name: 'Secondary Accent', hex: color2, token: 'Accent', usage: 'Supporting highlights, badges, and background patterns' },
-                { name: 'Pure White', hex: '#FFFFFF', token: 'Surface', usage: 'Card backgrounds and high-contrast typography' }
-              ],
-              typography: [
-                { label: 'Display & Headlines', family: 'Plus Jakarta Sans', weights: '700 Bold, 800 ExtraBold', usage: 'Cover titles and advertising slogans' },
-                { label: 'Body Copy & Paragraphs', family: 'Inter', weights: '400 Regular, 500 Medium', usage: 'Standard documentation and editorial reading' }
-              ],
-              guidelines: [
-                { topic: 'Logo Isolation', rule: 'Maintain minimum 20% clearspace around the primary logo at all times.' },
-                { topic: 'Color Consistency', rule: 'Only use verified hex tokens in production deliverables.' }
-              ],
-              downloadable_kits: [
-                { title: 'Vector Logos & Marks (.SVG, .AI)', format: 'Vector Pack', file_size: '4.2 MB', is_available: true, url: '#' }
-              ]
-            };
-          }
-        });
-
+        const formValues = await openBrandKitEditorModal(Swal, null);
         if (formValues) {
           try {
             const res = await fetch(`${API_BASE}/design/brand-kits`, {
@@ -403,60 +333,7 @@ export async function DesignBrandKit(route, router) {
         const currentKit = kits.find(k => k.id === selectedBrandKitKey) || kits[0];
         if (!currentKit) return;
 
-        const { value: formValues } = await Swal.fire({
-          title: `Edit ${currentKit.name}`,
-          width: '650px',
-          html: `
-            <div style="display:flex; flex-direction:column; gap:10px; text-align:left;">
-              <div>
-                <label style="font-size:0.8rem; font-weight:700;">Brand Kit Name</label>
-                <input id="swal-edit-name" class="swal2-input" value="${currentKit.name || ''}" style="margin:0; width:100%;">
-              </div>
-              <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
-                <div>
-                  <label style="font-size:0.8rem; font-weight:700;">Institution / External Client</label>
-                  <input id="swal-edit-client" class="swal2-input" value="${currentKit.institution_or_client || currentKit.applicable_entity || ''}" style="margin:0; width:100%;">
-                </div>
-                <div>
-                  <label style="font-size:0.8rem; font-weight:700;">Applicable Entity / Division</label>
-                  <input id="swal-edit-entity" class="swal2-input" value="${currentKit.applicable_entity || ''}" style="margin:0; width:100%;">
-                </div>
-              </div>
-              <div>
-                <label style="font-size:0.8rem; font-weight:700;">Official Branding Portal URL</label>
-                <input id="swal-edit-portal" class="swal2-input" value="${currentKit.brandingPortalUrl || ''}" style="margin:0; width:100%;">
-              </div>
-              <div>
-                <label style="font-size:0.8rem; font-weight:700;">Description &amp; Guidelines Summary</label>
-                <textarea id="swal-edit-desc" class="swal2-textarea" style="margin:0; width:100%; height:75px;">${currentKit.description || ''}</textarea>
-              </div>
-            </div>
-          `,
-          focusConfirm: false,
-          showCancelButton: true,
-          confirmButtonText: 'Save Changes',
-          confirmButtonColor: '#059669',
-          preConfirm: () => {
-            const name = document.getElementById('swal-edit-name').value.trim();
-            const portal = document.getElementById('swal-edit-portal').value.trim();
-            if (!name) {
-              Swal.showValidationMessage('Brand Kit Name is required');
-              return false;
-            }
-            if (portal && !portal.match(/^https?:\/\//i)) {
-              Swal.showValidationMessage('Branding portal URL must be a valid URL starting with http:// or https://');
-              return false;
-            }
-            return {
-              name,
-              institution_or_client: document.getElementById('swal-edit-client').value.trim(),
-              applicable_entity: document.getElementById('swal-edit-entity').value.trim(),
-              branding_portal_url: portal || null,
-              description: document.getElementById('swal-edit-desc').value.trim()
-            };
-          }
-        });
-
+        const formValues = await openBrandKitEditorModal(Swal, currentKit);
         if (formValues) {
           try {
             const res = await fetch(`${API_BASE}/design/brand-kits/${currentKit.id}`, {
@@ -482,13 +359,30 @@ export async function DesignBrandKit(route, router) {
       });
     }
 
-    // Toggle Brand Kit Active/Inactive Status
+    // Toggle Brand Kit Active/Archived Status
     const toggleBtn = container.querySelector('#btn-toggle-active-status');
     if (toggleBtn) {
       toggleBtn.addEventListener('click', async () => {
         const kits = (brandKitData && brandKitData.brandKits) ? brandKitData.brandKits : [];
         const currentKit = kits.find(k => k.id === selectedBrandKitKey) || kits[0];
         if (!currentKit) return;
+
+        const isCurrentlyActive = currentKit.is_active !== false;
+        if (currentKit.id === 'rlabz_core' || currentKit.slug === 'rlabz_core') {
+          Swal.fire('System Protected', 'The default RLabZ Core Brand Kit cannot be archived or deactivated.', 'info');
+          return;
+        }
+        if (isCurrentlyActive) {
+          const confirm = await Swal.fire({
+            title: `Archive "${currentKit.name}"?`,
+            text: 'Archived Brand Kits are hidden from new design requests, while existing tickets keep their historical Brand Kit information.',
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonText: 'Archive Brand Kit',
+            confirmButtonColor: '#d97706'
+          });
+          if (!confirm.isConfirmed) return;
+        }
 
         try {
           const res = await fetch(`${API_BASE}/design/brand-kits/${currentKit.id}/status`, {
@@ -500,14 +394,135 @@ export async function DesignBrandKit(route, router) {
             toast(data.message, 'success');
             await loadData();
           } else {
-            toast(data.message || 'Failed to toggle status', 'error');
+            toast(data.message || 'Failed to update status', 'error');
           }
         } catch (e) {
           console.error(e);
-          toast('Network error toggling status', 'error');
+          toast('Network error updating status', 'error');
         }
       });
     }
+
+    // Safe Delete Brand Kit
+    const deleteBtn = container.querySelector('#btn-delete-active-brand');
+    if (deleteBtn) {
+      deleteBtn.addEventListener('click', async () => {
+        const kits = (brandKitData && brandKitData.brandKits) ? brandKitData.brandKits : [];
+        const currentKit = kits.find(k => k.id === selectedBrandKitKey) || kits[0];
+        if (!currentKit) return;
+
+        if (currentKit.id === 'rlabz_core' || currentKit.slug === 'rlabz_core') {
+          Swal.fire('System Protected', 'The default RLabZ Core Brand Kit cannot be permanently deleted.', 'info');
+          return;
+        }
+
+        const confirm = await Swal.fire({
+          title: `Delete "${currentKit.name}" permanently?`,
+          text: 'Only unused Brand Kits can be permanently deleted. If this Brand Kit is referenced by existing tickets or assets, archiving is recommended instead.',
+          icon: 'warning',
+          showCancelButton: true,
+          confirmButtonText: 'Yes, Delete Permanently',
+          confirmButtonColor: '#dc2626'
+        });
+        if (!confirm.isConfirmed) return;
+
+        try {
+          const res = await fetch(`${API_BASE}/design/brand-kits/${currentKit.id}`, {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${token}` }
+          });
+          const data = await res.json();
+          if (res.ok && data.status === 'success') {
+            toast(data.message, 'success');
+            selectedBrandKitKey = 'rlabz_core';
+            await loadData();
+          } else if (res.status === 422 && data.in_use) {
+            const archiveRes = await Swal.fire({
+              title: 'Cannot Delete Brand Kit in Use',
+              html: `<p style="font-size:0.9rem; color:#475569;">${data.message}</p>`,
+              icon: 'info',
+              showCancelButton: true,
+              confirmButtonText: 'Archive Instead',
+              confirmButtonColor: '#d97706'
+            });
+            if (archiveRes.isConfirmed && currentKit.is_active !== false) {
+              const stRes = await fetch(`${API_BASE}/design/brand-kits/${currentKit.id}/status`, {
+                method: 'PATCH',
+                headers: { Authorization: `Bearer ${token}` }
+              });
+              const stData = await stRes.json();
+              if (stData.status === 'success') {
+                toast(stData.message, 'success');
+                await loadData();
+              }
+            }
+          } else {
+            toast(data.message || 'Failed to delete Brand Kit', 'error');
+          }
+        } catch (e) {
+          console.error(e);
+          toast('Network error deleting Brand Kit', 'error');
+        }
+      });
+    }
+
+    // Individual Color Copy (HEX / RGB / HSL)
+    container.querySelectorAll('.btn-copy-color-token').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const val = btn.getAttribute('data-copy-val') || '';
+        const label = btn.getAttribute('data-copy-label') || 'Color';
+        try {
+          await copyTextToClipboard(val);
+          toast(`Copied ${label}: ${val}`, 'success');
+        } catch (e) {
+          toast('Failed to copy to clipboard', 'error');
+        }
+      });
+    });
+
+    // Copy Complete Brand Kit Details
+    container.querySelector('#btn-copy-brand-details')?.addEventListener('click', async () => {
+      const kits = (brandKitData && brandKitData.brandKits) ? brandKitData.brandKits : [];
+      const currentKit = kits.find(k => k.id === selectedBrandKitKey) || kits[0];
+      if (!currentKit) return;
+      try {
+        await copyTextToClipboard(formatBrandKitDetailsText(currentKit));
+        toast('Brand Kit details copied to clipboard', 'success');
+      } catch (e) {
+        toast('Failed to copy Brand Kit details', 'error');
+      }
+    });
+
+    // Copy CSS Variables
+    container.querySelector('#btn-copy-brand-css')?.addEventListener('click', async () => {
+      const kits = (brandKitData && brandKitData.brandKits) ? brandKitData.brandKits : [];
+      const currentKit = kits.find(k => k.id === selectedBrandKitKey) || kits[0];
+      if (!currentKit) return;
+      try {
+        await copyTextToClipboard(generateBrandKitCss(currentKit));
+        toast('CSS variables copied to clipboard', 'success');
+      } catch (e) {
+        toast('Failed to copy CSS', 'error');
+      }
+    });
+
+    // Download CSS File (.css)
+    container.querySelector('#btn-download-brand-css')?.addEventListener('click', () => {
+      const kits = (brandKitData && brandKitData.brandKits) ? brandKitData.brandKits : [];
+      const currentKit = kits.find(k => k.id === selectedBrandKitKey) || kits[0];
+      if (!currentKit) return;
+      const cssContent = generateBrandKitCss(currentKit);
+      const blob = new Blob([cssContent], { type: 'text/css;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${currentKit.id || 'brand-kit'}.css`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      toast('CSS file downloaded', 'success');
+    });
   }
 
   await loadData();

@@ -77,8 +77,7 @@
   letter-spacing: 0.04em;
 }
 
-/* ── KPI Summary Strip (Exact Match to Finance .fin-kpi-strip) ─ */
-.fin-kpi-strip,
+/* ── KPI Summary Strip (Shared via src/core/styles/main.css) ── */
 .design-kpi-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -87,83 +86,11 @@
 }
 
 @media (max-width: 1100px) {
-  .fin-kpi-strip,
-  .design-kpi-grid {
-    grid-template-columns: repeat(2, 1fr);
-  }
+  .design-kpi-grid { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 600px) {
-  .fin-kpi-strip,
-  .design-kpi-grid {
-    grid-template-columns: 1fr;
-  }
+  .design-kpi-grid { grid-template-columns: 1fr; }
 }
-
-.fin-kpi-card,
-.design-kpi-card {
-  border-radius: var(--radius-lg, 12px);
-  padding: 1.4rem 1.6rem;
-  color: #fff;
-  position: relative;
-  overflow: hidden;
-  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
-  cursor: default;
-  border: none;
-}
-
-.fin-kpi-card:hover,
-.design-kpi-card:hover {
-  transform: translateY(-3px);
-  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.15), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
-}
-
-.fin-kpi-card::after,
-.design-kpi-card::after {
-  content: '';
-  position: absolute;
-  top: -30px;
-  right: -30px;
-  width: 110px;
-  height: 110px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.12);
-  pointer-events: none;
-}
-
-.fin-kpi-card .kpi-label,
-.design-kpi-card .kpi-lbl {
-  font-size: 0.78rem;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  opacity: 0.85;
-  margin-bottom: 0.4rem;
-}
-
-.fin-kpi-card .kpi-value,
-.design-kpi-card .kpi-num {
-  font-size: 1.85rem;
-  font-weight: 800;
-  letter-spacing: -0.02em;
-  line-height: 1.1;
-  color: #ffffff;
-}
-
-.fin-kpi-card .kpi-sub,
-.design-kpi-card .kpi-sub {
-  font-size: 0.78rem;
-  opacity: 0.8;
-  margin-top: 0.35rem;
-  color: rgba(255, 255, 255, 0.85);
-}
-
-/* Exact Finance Gradients */
-.fin-kpi-card.blue       { background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 100%); box-shadow: 0 4px 14px rgba(37, 99, 235, 0.25); }
-.fin-kpi-card.dark-green { background: linear-gradient(135deg, #064e3b 0%, #059669 100%); box-shadow: 0 4px 14px rgba(5, 150, 105, 0.25); }
-.fin-kpi-card.teal       { background: linear-gradient(135deg, #00897B, #00796B); box-shadow: 0 4px 14px rgba(0, 137, 123, 0.25); }
-.fin-kpi-card.purple     { background: linear-gradient(135deg, #a855f7, #9333ea); box-shadow: 0 4px 14px rgba(168, 85, 247, 0.25); }
-.fin-kpi-card.warning    { background: linear-gradient(135deg, #f59e0b, #d97706); box-shadow: 0 4px 14px rgba(245, 158, 11, 0.25); }
-.fin-kpi-card.danger     { background: linear-gradient(135deg, #ef4444, #dc2626); box-shadow: 0 4px 14px rgba(239, 68, 68, 0.25); }
 
 /* ── Section Panel (Matching Finance .fin-panel) ─────────────── */
 .fin-panel,

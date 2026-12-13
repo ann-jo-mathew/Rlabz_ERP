@@ -65,6 +65,13 @@ const directorChildren = [
     component: () => import('./views/DirectorAuditLog.js')
   },
   {
+    path: 'notifications',
+    name: 'director-dashboard-notifications',
+    title: 'DIRECTOR NOTIFICATIONS',
+    meta: { requiredAnyPermissions: ['view-audit-notifications', 'view-dashboard'] },
+    component: () => import('@/core/views/SystemNotifications.js')
+  },
+  {
     path: 'github',
     name: 'director-dashboard-github',
     title: 'DIRECTOR DASHBOARD',

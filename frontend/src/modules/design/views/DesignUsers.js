@@ -196,9 +196,9 @@ export async function DesignUsers(route, router) {
                       </div>
                     </td>
                     <td style="padding: 12px 14px;">
-                      <div style="font-size: 0.82rem; font-weight: 700; color: #0f172a;">
-                        ${openCount} active task${openCount === 1 ? '' : 's'} · ${committedHrs}h committed
-                      </div>
+                      <a href="/design/tickets?assigned=${u.id}" style="font-size: 0.82rem; font-weight: 700; color: #0f766e; text-decoration: none;" title="View designs allocated to ${u.name}">
+                        ${openCount} active task${openCount === 1 ? '' : 's'} · ${committedHrs}h committed ↗
+                      </a>
                       ${showNextSlot ? `
                         <div style="font-size: 0.74rem; color: #0284c7; font-weight: 600; margin-top: 2px;">
                           Next free: ${nextSlot}

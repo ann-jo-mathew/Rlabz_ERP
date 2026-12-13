@@ -187,12 +187,17 @@ export async function FinanceDashboard(route, router) {
           <span class="fin-drawer-title">Action Items</span>
           ${alerts.length > 0 ? `<span class="fin-drawer-count">${alerts.length}</span>` : ''}
         </div>
-        <button class="fin-drawer-close" id="fin-drawer-close" title="Close">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="18" y1="6" x2="6" y2="18"></line>
-            <line x1="6" y1="6" x2="18" y2="18"></line>
-          </svg>
-        </button>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <a href="/finance/notifications" class="fin-btn outline sm" id="fin-drawer-view-all" data-link style="font-size: 0.75rem; padding: 4px 10px; font-weight: 700; text-decoration: none; border-radius: 6px;">
+            View All ↗
+          </a>
+          <button class="fin-drawer-close" id="fin-drawer-close" title="Close">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
       </div>
       <div class="fin-drawer-body">
         ${alerts.length > 0
@@ -277,22 +282,22 @@ export async function FinanceDashboard(route, router) {
 
     <!-- KPI Strip -->
     <div class="fin-kpi-strip">
-      <div class="fin-kpi-card blue">
+      <div class="fin-kpi-card blue fin-clickable-card" data-route="/finance/invoices" style="cursor:pointer;" title="Click to view billed invoices">
         <div class="kpi-label">Project Billing</div>
         <div class="kpi-value">${fmt(summary.totalBilling)}</div>
         <div class="kpi-sub">Total revenue billed across projects</div>
       </div>
-      <div class="fin-kpi-card ${overallProfit >= 0 ? 'dark-green' : 'danger'}">
+      <div class="fin-kpi-card ${overallProfit >= 0 ? 'dark-green' : 'danger'} fin-clickable-card" data-route="/finance/transactions" style="cursor:pointer;" title="Click to inspect income & expense ledger">
         <div class="kpi-label">Overall Profit</div>
         <div class="kpi-value">${fmt(overallProfit)}</div>
         <div class="kpi-sub">Collected - Total Expenses</div>
       </div>
-      <div class="fin-kpi-card warning">
+      <div class="fin-kpi-card warning fin-clickable-card" data-route="/finance/invoices?status=pending" style="cursor:pointer;" title="Click to filter pending client invoices">
         <div class="kpi-label">Pending from Client</div>
         <div class="kpi-value">${fmt(summary.pendingFromClient || 0)}</div>
         <div class="kpi-sub">Total Billing - Collected</div>
       </div>
-      <div class="fin-kpi-card danger">
+      <div class="fin-kpi-card danger fin-clickable-card" data-route="/finance/transactions?ie=Expense" style="cursor:pointer;" title="Click to filter expense transactions">
         <div class="kpi-label">Total Expenses</div>
         <div class="kpi-value">${fmt(summary.totalExpenses)}</div>
         <div class="kpi-sub">Actual expenses recorded</div>
@@ -309,31 +314,26 @@ export async function FinanceDashboard(route, router) {
             <div class="fin-panel-subtitle">Distribution of project costs</div>
           </div>
         </div>
-        <div class="fin-chart-wrap" style="max-width:220px; height:220px; margin:0 auto; position:relative;">
+        <div class="fin-chart-wrap" style="max-width:100%; height:240px; margin:0 auto; position:relative;">
           <canvas id="donut-chart"></canvas>
         </div>
         <div class="fin-legend" style="margin-top:1.25rem">
-          <div class="fin-legend-item">
+          <div class="fin-legend-item fin-clickable-legend" data-route="/finance/student-payroll" style="cursor:pointer;" title="Click to filter Student Payroll">
             <span class="fin-legend-dot" style="background:#004D40"></span>
             <span class="leg-label">Student Payroll</span>
             <span class="leg-pct">${fmt(summary.totalPayroll)}</span>
           </div>
-          <div class="fin-legend-item">
+          <div class="fin-legend-item fin-clickable-legend" data-route="/finance/faculty-costs" style="cursor:pointer;" title="Click to filter Faculty Honorarium">
             <span class="fin-legend-dot" style="background:#26A69A"></span>
             <span class="leg-label">Faculty Honorarium</span>
             <span class="leg-pct">${fmt(summary.totalFaculty)}</span>
           </div>
-          <div class="fin-legend-item">
-            <span class="fin-legend-dot" style="background:#6366f1"></span>
-            <span class="leg-label">Design Payroll</span>
-            <span class="leg-pct">${fmt(summary.totalDesignPayroll || 0)}</span>
-          </div>
-          <div class="fin-legend-item">
+          <div class="fin-legend-item fin-clickable-legend" data-route="/finance/operational-costs?type=hosting" style="cursor:pointer;" title="Click to filter Hosting & Operational Costs">
             <span class="fin-legend-dot" style="background:#80CBC4"></span>
             <span class="leg-label">Hosting &amp; Other Costs</span>
             <span class="leg-pct">${fmt(summary.totalOtherExpenses)}</span>
           </div>
-          <div class="fin-legend-item">
+          <div class="fin-legend-item fin-clickable-legend" data-route="/finance/operational-costs?type=maintenance" style="cursor:pointer;" title="Click to filter Maintenance & Support Costs">
             <span class="fin-legend-dot" style="background:#f59e0b"></span>
             <span class="leg-label">Maintenance &amp; Support</span>
             <span class="leg-pct">${fmt(summary.totalMaintenance || 0)}</span>
@@ -342,15 +342,15 @@ export async function FinanceDashboard(route, router) {
       </div>
 
       <!-- Bar: Collection Status by Project -->
-      <div class="fin-panel" style="margin-bottom:0; display:flex; flex-direction:column;">
+      <div class="fin-panel" style="margin-bottom:0; align-self:start;">
         <div class="fin-panel-header">
           <div>
             <div class="fin-panel-title">Financial Summary &mdash; Active Projects</div>
             <div class="fin-panel-subtitle">Received vs Outstanding vs Unbilled</div>
           </div>
         </div>
-        <div class="fin-chart-wrap" style="flex: 1; min-height:220px;">
-          <canvas id="bar-chart" height="220"></canvas>
+        <div class="fin-chart-wrap" style="height:250px;">
+          <canvas id="bar-chart"></canvas>
         </div>
       </div>
     </div>
@@ -392,6 +392,13 @@ export async function FinanceDashboard(route, router) {
 
   container.querySelectorAll('.view-proj-btn').forEach(btn => {
     btn.addEventListener('click', () => router.push(`/finance/projects/${btn.dataset.id}`));
+  });
+
+  container.querySelectorAll('.fin-clickable-card, .fin-clickable-legend').forEach(el => {
+    el.addEventListener('click', () => {
+      const target = el.dataset.route;
+      if (target) router.push(target);
+    });
   });
 
   // ── Action Items Drawer Interactive Controls ──────────────
@@ -478,13 +485,20 @@ export async function FinanceDashboard(route, router) {
   };
 
   // Donut chart (Expenses)
+  const donutRoutes = [
+    '/finance/student-payroll',
+    '/finance/faculty-costs',
+    '/finance/operational-costs?type=hosting',
+    '/finance/operational-costs?type=maintenance',
+  ];
+
   new Chart(container.querySelector('#donut-chart'), {
     type: 'doughnut',
     data: {
-      labels: ['Student Payroll', 'Faculty/Resource', 'Design Payroll', 'Hosting & Other', 'Maintenance & Support'],
+      labels: ['Student Payroll', 'Faculty/Resource', 'Hosting & Other', 'Maintenance & Support'],
       datasets: [{
-        data: [summary.totalPayroll, summary.totalFaculty, summary.totalDesignPayroll || 0, summary.totalOtherExpenses, summary.totalMaintenance || 0],
-        backgroundColor: ['#004D40', '#26A69A', '#6366f1', '#80CBC4', '#f59e0b'],
+        data: [summary.totalPayroll, summary.totalFaculty, summary.totalOtherExpenses, summary.totalMaintenance || 0],
+        backgroundColor: ['#004D40', '#26A69A', '#80CBC4', '#f59e0b'],
         borderWidth: 2,
         borderColor: '#ffffff',
         hoverOffset: 8,
@@ -493,7 +507,27 @@ export async function FinanceDashboard(route, router) {
     options: {
       responsive: true,
       maintainAspectRatio: false,
-      cutout: '68%',
+      radius: '90%',
+      cutout: '66%',
+      layout: {
+        padding: { top: 10, bottom: 10, left: 42, right: 42 },
+      },
+      onClick: (event, elements, chart) => {
+        let activeEls = elements;
+        if ((!activeEls || activeEls.length === 0) && chart && event?.native) {
+          activeEls = chart.getElementsAtEventForMode(event.native, 'nearest', { intersect: true }, false);
+        }
+        if (activeEls && activeEls.length > 0) {
+          const targetRoute = donutRoutes[activeEls[0].index];
+          if (targetRoute) router.push(targetRoute);
+        }
+      },
+      onHover: (event, elements, chart) => {
+        const canvas = chart?.canvas || event?.native?.target;
+        if (canvas) {
+          canvas.style.cursor = (elements && elements.length > 0) ? 'pointer' : 'default';
+        }
+      },
       plugins: {
         legend: { display: false },
         tooltip: {
@@ -503,7 +537,7 @@ export async function FinanceDashboard(route, router) {
               const v = ctx.raw;
               const total = ctx.dataset.data.reduce((a, b) => a + b, 0);
               const pct = total > 0 ? ((v / total) * 100).toFixed(1) : 0;
-              return `  ${ctx.label}: \u20B9${Number(v).toLocaleString('en-IN')} (${pct}%)`;
+              return `  \u20B9${Number(v).toLocaleString('en-IN')} (${pct}%)`;
             },
           },
         },
@@ -525,8 +559,45 @@ export async function FinanceDashboard(route, router) {
     return actB - actA;
   });
 
-  // Top 8-10 active projects
+  // Top 10 active projects
   activeProjects = activeProjects.slice(0, 10);
+
+  const formatProjectBarLabel = (title) => {
+    const clean = String(title || 'Project').trim();
+    const wrapText = (text, maxLen = 18, maxLines = 3) => {
+      const words = text.split(/\s+/).filter(Boolean);
+      const lines = [];
+      let current = '';
+      for (const w of words) {
+        if (!current) {
+          current = w;
+        } else if ((current + ' ' + w).length <= maxLen) {
+          current += ' ' + w;
+        } else {
+          lines.push(current);
+          current = w;
+          if (lines.length === maxLines - 1) break;
+        }
+      }
+      const consumedWords = lines.join(' ').split(/\s+/).filter(Boolean).length;
+      const restWords = words.slice(consumedWords);
+      if (restWords.length > 0) {
+        let tail = restWords.join(' ');
+        if (tail.length > maxLen + 2) tail = tail.slice(0, maxLen) + '\u2026';
+        lines.push(tail);
+      }
+      return lines;
+    };
+
+    const sepMatch = clean.match(/^(.+?)\s*(?:-|–|—|:)\s*(.+)$/);
+    if (sepMatch) {
+      const mainLines = wrapText(sepMatch[1].trim(), 18, 1);
+      const subLines = wrapText(sepMatch[2].trim(), 18, 2);
+      return [...mainLines, ...subLines].slice(0, 3);
+    }
+
+    return wrapText(clean, 18, 3);
+  };
 
   if (activeProjects.length === 0) {
     const chartWrap = container.querySelector('#bar-chart').parentElement;
@@ -543,10 +614,7 @@ export async function FinanceDashboard(route, router) {
     `;
   } else {
     const projFullTitles = activeProjects.map(p => p.title || p.name || 'Project');
-    const projLabels = activeProjects.map(p => {
-      const name = p.title || p.name || 'Project';
-      return name.length > 18 ? name.slice(0, 18) + '\u2026' : name;
-    });
+    const projWrappedLabels = activeProjects.map(p => formatProjectBarLabel(p.title || p.name || 'Project'));
 
     const projReceived = activeProjects.map(p => {
       const pf = p.project_finance || {};
@@ -567,19 +635,51 @@ export async function FinanceDashboard(route, router) {
       return Math.max(0, budget - invoiced);
     });
 
-    new Chart(container.querySelector('#bar-chart'), {
+    const maxXLines = Math.max(1, ...projWrappedLabels.map(l => l.length));
+    const barCanvas = container.querySelector('#bar-chart');
+    if (barCanvas?.parentElement) {
+      barCanvas.parentElement.style.height = `${205 + maxXLines * 16}px`;
+    }
+
+    const multiLineXLabelsPlugin = {
+      id: 'multiLineXLabels',
+      afterDraw(chart) {
+        const xAxis = chart.scales?.x;
+        if (!xAxis) return;
+        const { ctx } = chart;
+        ctx.save();
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.font = '500 12px "Plus Jakarta Sans", system-ui, -apple-system, sans-serif';
+        ctx.fillStyle = COLORS.text;
+        const startY = xAxis.top + 6;
+        projWrappedLabels.forEach((lines, idx) => {
+          const x = xAxis.getPixelForTick(idx);
+          lines.forEach((lineText, lineIdx) => {
+            ctx.fillText(lineText, x, startY + lineIdx * 15);
+          });
+        });
+        ctx.restore();
+      }
+    };
+
+    new Chart(barCanvas, {
       type: 'bar',
       data: {
-        labels: projLabels,
+        labels: projFullTitles,
         datasets: [
           { label: 'Received', data: projReceived, backgroundColor: COLORS.primary, borderRadius: 4, borderSkipped: false },
           { label: 'Outstanding', data: projOutstanding, backgroundColor: COLORS.warning, borderRadius: 4, borderSkipped: false },
           { label: 'Unbilled', data: projUnbilled, backgroundColor: COLORS.danger, borderRadius: 4, borderSkipped: false },
         ],
       },
+      plugins: [multiLineXLabelsPlugin],
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        layout: {
+          padding: { bottom: Math.max(4, (maxXLines - 1) * 15 + 4), left: 6, right: 6 },
+        },
         onClick: (event, elements, chart) => {
           let activeEls = elements;
           if ((!activeEls || activeEls.length === 0) && chart && event?.native) {
@@ -617,11 +717,28 @@ export async function FinanceDashboard(route, router) {
           },
         },
         scales: {
-          x: { stacked: true, grid: { display: false }, ticks: { color: COLORS.text } },
+          x: {
+            stacked: true,
+            grid: { display: false },
+            ticks: {
+              autoSkip: false,
+              maxRotation: 0,
+              minRotation: 0,
+              align: 'center',
+              padding: 6,
+              color: 'transparent',
+              font: { family: 'Plus Jakarta Sans, system-ui, -apple-system, sans-serif', size: 12, weight: '500', lineHeight: 1.25 },
+              callback: (_, index) => projWrappedLabels[index] || '',
+            },
+          },
           y: {
             stacked: true,
             grid: { color: COLORS.grid },
-            ticks: { color: COLORS.text, callback: v => '\u20B9' + (v / 1000) + 'K' },
+            ticks: {
+              color: COLORS.text,
+              font: { family: 'Plus Jakarta Sans, system-ui, -apple-system, sans-serif', size: 12, weight: '500' },
+              callback: v => '\u20B9' + (v / 1000) + 'K'
+            },
           },
         },
         animation: { duration: 900 },

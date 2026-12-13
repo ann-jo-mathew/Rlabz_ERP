@@ -36,23 +36,108 @@ class DesignController extends Controller
         return null;
     }
 
+    protected function requireAuthUser(Request $request): object
+    {
+        $user = $this->resolveAuthUser($request);
+        if (!$user || empty($user->id)) {
+            abort(401, 'Unauthorized');
+        }
+        return $user;
+    }
+
     /**
      * Helper to log audit actions immutably
      */
     protected function logAudit($ticketId, $userId, $action, $prev = null, $new = null, $reason = null)
     {
-        if (Schema::hasTable('design_audit_logs')) {
-            DB::table('design_audit_logs')->insert([
-                'ticket_id' => $ticketId,
-                'user_id' => $userId ?? 17,
-                'action' => $action,
-                'previous_value' => is_array($prev) ? json_encode($prev) : (string)$prev,
-                'new_value' => is_array($new) ? json_encode($new) : (string)$new,
-                'reason' => $reason,
-                'created_at' => Carbon::now(),
-                'updated_at' => Carbon::now(),
-            ]);
+        if (empty($userId)) {
+            abort(401, 'Unauthorized');
         }
+
+        DB::table('design_audit_logs')->insert([
+            'ticket_id' => $ticketId,
+            'user_id' => $userId,
+            'action' => $action,
+            'previous_value' => is_array($prev) ? json_encode($prev) : (string)$prev,
+            'new_value' => is_array($new) ? json_encode($new) : (string)$new,
+            'reason' => $reason,
+            'created_at' => Carbon::now(),
+            'updated_at' => Carbon::now(),
+        ]);
+    }
+
+    /**
+     * Resolve project access scope for a user without N+1 queries.
+     */
+    protected function resolveUserProjectScope(?object $auth): array
+    {
+        if (!$auth) {
+            return ['global' => false, 'assignedIds' => []];
+        }
+        $role = $auth->role ?? null;
+        $perms = is_array($auth->permissions ?? null) ? $auth->permissions : [];
+        $hasGlobal = in_array('system.admin', $perms, true)
+            || in_array('project.view_global', $perms, true)
+            || (in_array($role, ['admin', 'director', 'coordinator', 'developer'], true)
+                && (empty($auth->permissions_configured) || in_array('view-projects', $perms, true)));
+
+        if ($hasGlobal) {
+            return ['global' => true, 'assignedIds' => []];
+        }
+
+        $userId = $auth->id ?? $auth->sub ?? null;
+        $assignedIds = [];
+        if ($userId) {
+            $studentIds = DB::table('project_student')
+                ->where('student_id', $userId)
+                ->pluck('project_id')
+                ->all();
+            $facultyIds = DB::table('project_faculty')
+                ->where('faculty_id', $userId)
+                ->pluck('project_id')
+                ->all();
+            $assignedIds = array_values(array_unique(array_map('intval', array_merge($studentIds, $facultyIds))));
+        }
+
+        return ['global' => false, 'assignedIds' => $assignedIds];
+    }
+
+    /**
+     * Normalize project relationship metadata on a ticket or linked asset.
+     */
+    protected function normalizeProjectMetadata(object $item, array $projectScope, bool $allowStandaloneNull = false): object
+    {
+        $fields = is_array($item->type_specific_fields ?? null)
+            ? $item->type_specific_fields
+            : (json_decode($item->type_specific_fields ?? '{}', true) ?: []);
+
+        if ($allowStandaloneNull && empty($item->project_id) && empty($item->source_ticket_id)) {
+            $item->project_relation_type = null;
+            $item->external_project_name = null;
+            $item->project_relation_notes = null;
+            $item->can_view_project = false;
+            return $item;
+        }
+
+        if (!empty($item->project_id) && !empty($item->project_title)) {
+            $relationType = 'erp';
+        } elseif (($fields['project_relation_type'] ?? null) === 'external' || !empty($fields['external_project_name'])) {
+            $relationType = 'external';
+        } elseif (($fields['project_relation_type'] ?? null) === 'general' || !empty($fields['project_relation_notes'])) {
+            $relationType = 'general';
+        } else {
+            $relationType = 'none';
+        }
+
+        $item->project_relation_type = $relationType;
+        $item->external_project_name = $relationType === 'external' ? ($fields['external_project_name'] ?? null) : null;
+        $item->project_relation_notes = $relationType === 'general' ? ($fields['project_relation_notes'] ?? null) : null;
+        $item->can_view_project = $relationType === 'erp' && (
+            !empty($projectScope['global'])
+            || in_array((int) $item->project_id, $projectScope['assignedIds'] ?? [], true)
+        );
+
+        return $item;
     }
 
     /**
@@ -60,7 +145,7 @@ class DesignController extends Controller
      */
     protected function notifyUser($ticketId, $userId, $event, $title, $message)
     {
-        if ($userId && Schema::hasTable('notifications')) {
+        if ($userId) {
             $userExists = DB::table('users')->where('id', $userId)->exists();
             if ($userExists) {
                 $urgency = 'normal';
@@ -90,12 +175,24 @@ class DesignController extends Controller
      */
     public function getDashboard(Request $request)
     {
-        $user = $this->resolveAuthUser($request) ?? (object)['id' => 17, 'role' => 'design_head'];
+        $user = $this->requireAuthUser($request);
         $role = $user->role ?? 'design_head';
-        $userId = $user->id ?? 17;
+        $userId = $user->id;
+        $projectScope = $this->resolveUserProjectScope($user);
 
-        $ticketsQuery = DB::table('design_tickets');
-        $allTickets = DB::table('design_tickets')->get();
+        $allTickets = DB::table('design_tickets')
+            ->leftJoin('projects', 'design_tickets.project_id', '=', 'projects.id')
+            ->select(
+                'design_tickets.*',
+                'projects.title as project_title',
+                'projects.client_name as project_client_name',
+                'projects.status as project_status'
+            )
+            ->get()
+            ->map(function ($t) use ($projectScope) {
+                $t->type_specific_fields = json_decode($t->type_specific_fields ?? '{}', true) ?: [];
+                return $this->normalizeProjectMetadata($t, $projectScope);
+            });
 
         $openTicketsCount = $allTickets->whereNotIn('status', ['Approved', 'Closed', 'Cancelled'])->count();
         $unassignedCount = $allTickets->whereNull('assigned_to')->whereNotIn('status', ['Closed', 'Cancelled'])->count();
@@ -175,11 +272,16 @@ class DesignController extends Controller
             ->select(
                 'design_tickets.*',
                 'projects.title as project_title',
+                'projects.client_name as project_client_name',
+                'projects.status as project_status',
                 'requesters.name as requester_name',
                 'requesters.email as requester_email',
                 'designers.name as assigned_to_name',
                 'design_versions.file_url as current_preview_url',
-                'design_versions.version_number as current_version_number'
+                'design_versions.file_name as current_version_file_name',
+                'design_versions.file_type as current_version_file_type',
+                'design_versions.version_number as current_version_number',
+                DB::raw('(SELECT COUNT(*) FROM design_versions as dv_count WHERE dv_count.ticket_id = design_tickets.id) as versions_count')
             );
 
         // Enforce student-level scoping if authenticated user is a student
@@ -199,8 +301,13 @@ class DesignController extends Controller
         if ($request->has('priority') && $request->priority !== 'all') {
             $query->where('design_tickets.priority', $request->priority);
         }
-        if ($request->has('project_id') && $request->project_id !== 'all') {
-            $query->where('design_tickets.project_id', $request->project_id);
+        $projectFilter = $request->query('project_id');
+        if ($request->has('project_id') && $projectFilter !== 'all') {
+            if (is_numeric($projectFilter)) {
+                $query->where('design_tickets.project_id', (int) $projectFilter);
+            } elseif (in_array($projectFilter, ['external', 'general', 'none'], true)) {
+                $query->whereNull('design_tickets.project_id');
+            }
         }
         if ($request->has('search') && !empty($request->search)) {
             $s = '%' . $request->search . '%';
@@ -213,15 +320,21 @@ class DesignController extends Controller
             });
         }
 
-        $tickets = $query->orderBy('design_tickets.created_at', 'desc')->get();
+        $tickets = $query->orderByRaw('COALESCE(design_tickets.updated_at, design_tickets.created_at) DESC')->get();
 
-        // Decode JSON fields
-        $tickets->transform(function ($item) {
-            $item->type_specific_fields = json_decode($item->type_specific_fields ?? '{}', true);
+        $projectScope = $this->resolveUserProjectScope($auth);
+
+        // Decode JSON fields & normalize project linkage
+        $tickets->transform(function ($item) use ($projectScope) {
+            $item->type_specific_fields = json_decode($item->type_specific_fields ?? '{}', true) ?: [];
             $item->attachments = json_decode($item->attachments ?? '[]', true);
             $item->collaborators = json_decode($item->collaborators ?? '[]', true);
-            return $item;
+            return $this->normalizeProjectMetadata($item, $projectScope);
         });
+
+        if (in_array($projectFilter, ['external', 'general', 'none'], true)) {
+            $tickets = $tickets->where('project_relation_type', $projectFilter)->values();
+        }
 
         return response()->json([
             'status' => 'success',
@@ -238,7 +351,10 @@ class DesignController extends Controller
         $validated = $request->validate([
             'work_type' => 'required|string|in:poster,social_creative,video_motion,presentation,other',
             'title' => 'required|string|max:255',
-            'project_id' => 'nullable|exists:projects,id',
+            'project_id' => 'nullable|integer|exists:projects,id',
+            'project_relation_type' => 'nullable|in:none,erp,external,general',
+            'external_project_name' => 'nullable|string|max:150',
+            'project_relation_notes' => 'nullable|string|max:500',
             'brand_kit_name' => 'nullable|string|max:150',
             'purpose' => 'nullable|string',
             'requesting_division' => 'required|string|max:100', // Teaching & Academics, Training & Placement, Design & Branding, AI-Ops Division
@@ -268,7 +384,32 @@ class DesignController extends Controller
         $auth = $this->resolveAuthUser($request);
         $requesterId = $auth->id ?? 3;
 
-        $created = DB::transaction(function () use ($validated, $standardDivision, $requesterId) {
+        if (!empty($validated['brand_kit_name'])) {
+            $selectedKit = DB::table('design_brand_kits')
+                ->where('name', $validated['brand_kit_name'])
+                ->orWhere('slug', $validated['brand_kit_name'])
+                ->first();
+            if ($selectedKit && !$selectedKit->is_active) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => "Brand Kit '{$selectedKit->name}' is archived and cannot be used for new design requests.",
+                ], 422);
+            }
+        }
+
+        $relationType = $validated['project_relation_type'] ?? (!empty($validated['project_id']) ? 'erp' : 'none');
+        $resolvedProjectId = ($relationType === 'erp' && !empty($validated['project_id'])) ? (int) $validated['project_id'] : null;
+
+        $typeSpecificFields = is_array($validated['type_specific_fields'] ?? null) ? $validated['type_specific_fields'] : [];
+        $typeSpecificFields['project_relation_type'] = $relationType;
+        if ($relationType === 'external' && !empty($validated['external_project_name'])) {
+            $typeSpecificFields['external_project_name'] = trim($validated['external_project_name']);
+        }
+        if ($relationType === 'general' && !empty($validated['project_relation_notes'])) {
+            $typeSpecificFields['project_relation_notes'] = trim($validated['project_relation_notes']);
+        }
+
+        $created = DB::transaction(function () use ($validated, $standardDivision, $requesterId, $resolvedProjectId, $typeSpecificFields) {
             $year = date('Y');
             $lastTicket = DB::table('design_tickets')
                 ->where('ticket_number', 'like', "DSN-{$year}-%")
@@ -287,7 +428,7 @@ class DesignController extends Controller
             $ticketId = DB::table('design_tickets')->insertGetId([
                 'ticket_number' => $ticketNumber,
                 'work_type' => $validated['work_type'],
-                'project_id' => $validated['project_id'] ?? null,
+                'project_id' => $resolvedProjectId,
                 'brand_kit_name' => $validated['brand_kit_name'] ?? 'RLabZ Core Platform',
                 'title' => $validated['title'],
                 'purpose' => $validated['purpose'] ?? null,
@@ -302,7 +443,7 @@ class DesignController extends Controller
                 'reference_links' => $validated['reference_links'] ?? null,
                 'attachments' => isset($validated['attachments']) ? json_encode($validated['attachments']) : null,
                 'brand_constraints' => $validated['brand_constraints'] ?? null,
-                'type_specific_fields' => isset($validated['type_specific_fields']) ? json_encode($validated['type_specific_fields']) : null,
+                'type_specific_fields' => !empty($typeSpecificFields) ? json_encode($typeSpecificFields) : null,
                 'status' => 'New',
                 'ball_is_with' => 'Design Lead',
                 'assigned_to' => null,
@@ -360,6 +501,8 @@ class DesignController extends Controller
                 'design_tickets.*',
                 'projects.title as project_title',
                 'projects.client_name as project_client_name',
+                'projects.status as project_status',
+                'projects.project_type as project_type',
                 'requesters.name as requester_name',
                 'requesters.email as requester_email',
                 'designers.name as assigned_to_name',
@@ -382,9 +525,10 @@ class DesignController extends Controller
             }
         }
 
-        $ticket->type_specific_fields = json_decode($ticket->type_specific_fields ?? '{}', true);
+        $ticket->type_specific_fields = json_decode($ticket->type_specific_fields ?? '{}', true) ?: [];
         $ticket->attachments = json_decode($ticket->attachments ?? '[]', true);
         $ticket->collaborators = json_decode($ticket->collaborators ?? '[]', true);
+        $this->normalizeProjectMetadata($ticket, $this->resolveUserProjectScope($auth));
 
         $ticketId = $ticket->id;
 
@@ -407,7 +551,7 @@ class DesignController extends Controller
 
         // Fetch brand kit guidelines if applicable
         $brandKit = null;
-        if (Schema::hasTable('design_brand_kits') && !empty($ticket->brand_kit_name)) {
+        if (!empty($ticket->brand_kit_name)) {
             $brandKit = DB::table('design_brand_kits')
                 ->where('name', $ticket->brand_kit_name)
                 ->orWhere('name', 'like', "%{$ticket->brand_kit_name}%")
@@ -432,12 +576,22 @@ class DesignController extends Controller
             ->orderBy('created_at', 'desc')
             ->get();
 
+        // Fetch recorded work logs for this ticket (preserving historical actual_hours_logged baseline)
+        $workLogs = DB::table('design_work_logs')
+            ->leftJoin('users', 'design_work_logs.user_id', '=', 'users.id')
+            ->where('ticket_id', $ticketId)
+            ->select('design_work_logs.*', 'users.name as actor_name')
+            ->orderBy('work_date', 'desc')
+            ->orderBy('id', 'desc')
+            ->get();
+
         return response()->json([
             'status' => 'success',
             'ticket' => $ticket,
             'versions' => $versions,
             'comments' => $comments,
             'auditLogs' => $auditLogs,
+            'workLogs' => $workLogs,
             'brand_kit' => $brandKit,
             'brandKit' => $brandKit,
         ]);
@@ -479,8 +633,7 @@ class DesignController extends Controller
             ], 422);
         }
 
-        $auth = $this->resolveAuthUser($request);
-        $actorId = $auth->id ?? 17;
+        $actorId = $this->requireAuthUser($request)->id;
 
         $isReassignment = !empty($ticket->assigned_to) && $ticket->assigned_to != $validated['assigned_to'];
         if ($isReassignment && empty($validated['reason'])) {
@@ -641,8 +794,7 @@ class DesignController extends Controller
             $updateData['actual_hours_logged'] = $validated['actual_hours'];
         }
 
-        $auth = $this->resolveAuthUser($request);
-        $actorId = $auth->id ?? 17;
+        $actorId = $this->requireAuthUser($request)->id;
         $oldStatus = $ticket->status;
         $newStatus = $validated['status'];
 
@@ -727,7 +879,7 @@ class DesignController extends Controller
             else $fileType = 'archive';
 
             $path = $uploaded->store('design_deliverables', 'public');
-            $fileUrl = Storage::disk('public')->url($path);
+            $fileUrl = '/storage/' . ltrim($path, '/');
         } elseif (!empty($fileUrl)) {
             if (!filter_var($fileUrl, FILTER_VALIDATE_URL) && !str_starts_with($fileUrl, '/')) {
                 return response()->json(['status' => 'error', 'message' => 'A valid deliverable file or URL is required.'], 422);
@@ -824,8 +976,7 @@ class DesignController extends Controller
         ]);
 
         $ticket = DB::table('design_tickets')->where('id', $id)->first();
-        $auth = $this->resolveAuthUser($request);
-        $userId = $auth->id ?? 17;
+        $userId = $this->requireAuthUser($request)->id;
 
         $commentId = DB::table('design_comments')->insertGetId([
             'ticket_id' => $id,
@@ -867,8 +1018,7 @@ class DesignController extends Controller
      */
     public function resolveComment(Request $request, $id)
     {
-        $auth = $this->resolveAuthUser($request);
-        $userId = $auth->id ?? 17;
+        $userId = $this->requireAuthUser($request)->id;
 
         $comment = DB::table('design_comments')->where('id', $id)->first();
         if (!$comment) {
@@ -916,6 +1066,21 @@ class DesignController extends Controller
                 'status' => 'error',
                 'message' => 'Policy constraint: Designers cannot approve their own work. Approval must be provided by the requester or another authorized reviewer.',
             ], 403);
+        }
+
+        $hasDeliverable = DB::table('design_versions')->where('ticket_id', $id)->exists();
+        if (!$hasDeliverable) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Cannot approve ticket: no deliverables have been submitted yet.',
+            ], 422);
+        }
+
+        if (!in_array($ticket->status, ['In Progress', 'Submitted', 'In Review', 'Revision'], true)) {
+            return response()->json([
+                'status' => 'error',
+                'message' => "Cannot approve ticket while status is '{$ticket->status}'.",
+            ], 422);
         }
 
         $now = Carbon::now();
@@ -989,6 +1154,22 @@ class DesignController extends Controller
             ], 403);
         }
         $userId = $auth->id ?? $ticket->requester_id;
+
+        $hasDeliverable = DB::table('design_versions')->where('ticket_id', $id)->exists();
+        if (!$hasDeliverable) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Cannot request revision: no deliverables have been submitted yet.',
+            ], 422);
+        }
+
+        if (!in_array($ticket->status, ['In Progress', 'Submitted', 'In Review', 'Revision'], true)) {
+            return response()->json([
+                'status' => 'error',
+                'message' => "Cannot request revision while status is '{$ticket->status}'.",
+            ], 422);
+        }
+
         $now = Carbon::now();
 
         $newRevisionCount = ($ticket->revision_count ?? 0) + 1;
@@ -1085,10 +1266,20 @@ class DesignController extends Controller
      */
     public function getAssets(Request $request)
     {
+        $auth = $this->resolveAuthUser($request);
+        $projectScope = $this->resolveUserProjectScope($auth);
+
         $query = DB::table('design_assets')
             ->leftJoin('users as designers', 'design_assets.designer_id', '=', 'designers.id')
             ->leftJoin('projects', 'design_assets.project_id', '=', 'projects.id')
-            ->select('design_assets.*', 'designers.name as designer_name', 'projects.title as project_title');
+            ->leftJoin('design_tickets', 'design_assets.source_ticket_id', '=', 'design_tickets.id')
+            ->select(
+                'design_assets.*',
+                'designers.name as designer_name',
+                'projects.title as project_title',
+                'projects.client_name as project_client_name',
+                'design_tickets.type_specific_fields as ticket_type_specific_fields'
+            );
 
         if ($request->has('project_id') && $request->project_id !== 'all') {
             $query->where('design_assets.project_id', $request->project_id);
@@ -1112,11 +1303,13 @@ class DesignController extends Controller
 
         $assets = $query->orderBy('created_at', 'desc')->get();
 
-        $assets->transform(function ($item) {
+        $assets->transform(function ($item) use ($projectScope) {
             $item->tags = json_decode($item->tags ?? '[]', true);
             $item->packaged_formats = json_decode($item->packaged_formats ?? '{}', true);
             $item->metadata = json_decode($item->metadata ?? '{}', true);
-            return $item;
+            $item->type_specific_fields = json_decode($item->ticket_type_specific_fields ?? '{}', true) ?: [];
+            unset($item->ticket_type_specific_fields);
+            return $this->normalizeProjectMetadata($item, $projectScope, true);
         });
 
         return response()->json([
@@ -1324,11 +1517,50 @@ class DesignController extends Controller
      * @route GET /api/design/reports
      * PDF Module 10: Reports worth having from day one (Turnaround, on-time %, revision rates, capacity utilization)
      */
-    public function getReports()
+    public function getReports(Request $request)
     {
-        $tickets = DB::table('design_tickets')->get();
+        $auth = $this->resolveAuthUser($request);
+        $projectScope = $this->resolveUserProjectScope($auth);
 
-        // 1. Volume by division & work type per month
+        $allTickets = DB::table('design_tickets')
+            ->leftJoin('projects', 'design_tickets.project_id', '=', 'projects.id')
+            ->leftJoin('users as requesters', 'design_tickets.requester_id', '=', 'requesters.id')
+            ->select(
+                'design_tickets.*',
+                'projects.title as project_title',
+                'projects.client_name as project_client_name',
+                'requesters.name as requester_name'
+            )
+            ->get()
+            ->map(function ($t) use ($projectScope) {
+                $t->type_specific_fields = json_decode($t->type_specific_fields ?? '{}', true) ?: [];
+                return $this->normalizeProjectMetadata($t, $projectScope);
+            });
+
+        $projectFilter = $request->query('project_filter', 'all');
+        $divisionFilter = $request->query('division', 'all');
+        $workTypeFilter = $request->query('work_type', 'all');
+        $statusFilter = $request->query('status', 'all');
+
+        $tickets = $allTickets->filter(function ($t) use ($projectFilter, $divisionFilter, $workTypeFilter, $statusFilter) {
+            if ($projectFilter !== 'all') {
+                if (is_numeric($projectFilter)) {
+                    if ((int) $t->project_id !== (int) $projectFilter) return false;
+                } elseif (in_array($projectFilter, ['external', 'general', 'none'], true)) {
+                    if ($t->project_relation_type !== $projectFilter) return false;
+                }
+            }
+            if ($divisionFilter !== 'all' && $t->requesting_division !== $divisionFilter) return false;
+            if ($workTypeFilter !== 'all' && $t->work_type !== $workTypeFilter) return false;
+            if ($statusFilter !== 'all') {
+                if ($statusFilter === 'completed' && !in_array($t->status, ['Approved', 'Closed'], true)) return false;
+                if ($statusFilter === 'pending' && in_array($t->status, ['Approved', 'Closed', 'Cancelled'], true)) return false;
+                if (!in_array($statusFilter, ['completed', 'pending'], true) && $t->status !== $statusFilter) return false;
+            }
+            return true;
+        })->values();
+
+        // 1. Volume by division & work type
         $byDivision = $tickets->groupBy('requesting_division')->map->count();
         $byWorkType = $tickets->groupBy('work_type')->map->count();
 
@@ -1344,14 +1576,19 @@ class DesignController extends Controller
 
         // 3. Average revision rounds per ticket & which requesters drive the most
         $avgRevisionRounds = round($tickets->avg('revision_count') ?? 0, 1);
-        $revisionsByRequester = DB::table('design_tickets')
-            ->leftJoin('users', 'design_tickets.requester_id', '=', 'users.id')
-            ->select('users.name', DB::raw('SUM(design_tickets.revision_count) as total_revisions'), DB::raw('COUNT(design_tickets.id) as tickets_raised'))
-            ->groupBy('users.name')
-            ->orderBy('total_revisions', 'desc')
-            ->get();
+        $revisionsByRequester = $tickets
+            ->groupBy(fn ($t) => $t->requester_name ?: 'Unknown')
+            ->map(function ($group, $name) {
+                return [
+                    'name' => $name,
+                    'total_revisions' => (int) $group->sum('revision_count'),
+                    'tickets_raised' => $group->count(),
+                ];
+            })
+            ->sortByDesc('total_revisions')
+            ->values();
 
-        // 4. Average turnaround split by work type in days (calculated dynamically from actual database records)
+        // 4. Average turnaround split by work type in days
         $turnaroundByType = [];
         $workTypes = ['poster', 'social_creative', 'video_motion', 'presentation', 'other'];
 
@@ -1371,6 +1608,49 @@ class DesignController extends Controller
             }
         }
 
+        // 5. Project-wise summary (preserving cumulative actual_hours_logged)
+        $projectSummary = [
+            'totalRequests' => $tickets->count(),
+            'completedRequests' => $tickets->whereIn('status', ['Approved', 'Closed'])->count(),
+            'pendingRequests' => $tickets->whereNotIn('status', ['Approved', 'Closed', 'Cancelled'])->count(),
+            'estimatedHours' => round((float) $tickets->sum('estimated_hours'), 1),
+            'actualLoggedHours' => round((float) $tickets->sum('actual_hours_logged'), 1),
+        ];
+
+        $byProject = $tickets->groupBy(function ($t) {
+            if ($t->project_relation_type === 'erp' && $t->project_id) {
+                return 'erp:' . $t->project_id;
+            }
+            return $t->project_relation_type ?: 'none';
+        })->map(function ($group, $key) {
+            $first = $group->first();
+            $relationType = $first->project_relation_type ?: 'none';
+            $label = match ($relationType) {
+                'erp' => $first->project_title ?: "Project #{$first->project_id}",
+                'external' => 'External Software Projects',
+                'general' => 'General Creative Work',
+                default => 'Not Project Linked',
+            };
+            return [
+                'key' => $key,
+                'project_id' => $relationType === 'erp' ? (int) $first->project_id : null,
+                'project_relation_type' => $relationType,
+                'label' => $label,
+                'client_name' => $relationType === 'erp' ? ($first->project_client_name ?? null) : null,
+                'can_view_project' => (bool) ($first->can_view_project ?? false),
+                'total_requests' => $group->count(),
+                'completed_requests' => $group->whereIn('status', ['Approved', 'Closed'])->count(),
+                'pending_requests' => $group->whereNotIn('status', ['Approved', 'Closed', 'Cancelled'])->count(),
+                'estimated_hours' => round((float) $group->sum('estimated_hours'), 1),
+                'actual_logged_hours' => round((float) $group->sum('actual_hours_logged'), 1),
+            ];
+        })->sortByDesc('total_requests')->values();
+
+        $availableProjects = DB::table('projects')
+            ->select('id', 'title', 'client_name', 'status')
+            ->orderBy('title', 'asc')
+            ->get();
+
         return response()->json([
             'status' => 'success',
             'metrics' => [
@@ -1379,6 +1659,9 @@ class DesignController extends Controller
                 'totalRequests' => $tickets->count(),
                 'activeRequests' => $tickets->whereNotIn('status', ['Approved', 'Closed', 'Cancelled'])->count(),
             ],
+            'projectSummary' => $projectSummary,
+            'byProject' => $byProject,
+            'availableProjects' => $availableProjects,
             'byDivision' => $byDivision,
             'byWorkType' => $byWorkType,
             'turnaroundByType' => $turnaroundByType,
@@ -1392,11 +1675,17 @@ class DesignController extends Controller
      */
     public function getBrandKit(Request $request)
     {
-        $projects = DB::table('projects')->select('id', 'title', 'client_name')->get();
+        $projects = DB::table('projects')
+            ->select('id', 'title', 'client_name', 'status', 'project_type', 'source_type')
+            ->orderBy('title', 'asc')
+            ->get();
 
-        $dbKits = Schema::hasTable('design_brand_kits') 
-            ? DB::table('design_brand_kits')->orderBy('id', 'asc')->get() 
-            : collect([]);
+        $activeOnly = filter_var($request->query('active_only', false), FILTER_VALIDATE_BOOLEAN);
+        $dbKitsQuery = DB::table('design_brand_kits')->orderBy('id', 'asc');
+        if ($activeOnly) {
+            $dbKitsQuery->where('is_active', true);
+        }
+        $dbKits = $dbKitsQuery->get();
 
         $brandKits = [];
         foreach ($dbKits as $k) {
@@ -1407,7 +1696,6 @@ class DesignController extends Controller
                 'description' => $k->description,
                 'applicable_entity' => $k->applicable_entity,
                 'institution_or_client' => $k->institution_or_client,
-                'associated_projects' => is_string($k->associated_projects) ? json_decode($k->associated_projects, true) : ($k->associated_projects ?: []),
                 'brandingPortalUrl' => $k->branding_portal_url,
                 'logo_url' => $k->logo_url,
                 'brandColors' => is_string($k->brand_colors) ? json_decode($k->brand_colors, true) : ($k->brand_colors ?: []),
@@ -1419,17 +1707,6 @@ class DesignController extends Controller
         }
 
         $selectedKey = $request->query('kit_id');
-        $projectId = $request->query('project_id');
-
-        if ($projectId) {
-            foreach ($brandKits as $key => $k) {
-                if (in_array((int)$projectId, $k['associated_projects'])) {
-                    $selectedKey = $key;
-                    break;
-                }
-            }
-        }
-
         $activeKit = $brandKits[$selectedKey] ?? ($brandKits['rlabz_core'] ?? reset($brandKits));
 
         return response()->json([
@@ -1457,7 +1734,6 @@ class DesignController extends Controller
             'description' => 'nullable|string',
             'applicable_entity' => 'nullable|string|max:150',
             'institution_or_client' => 'nullable|string|max:150',
-            'associated_projects' => 'nullable|array',
             'branding_portal_url' => 'nullable|string|max:255',
             'logo_url' => 'nullable|string|max:255',
             'brand_colors' => 'nullable|array',
@@ -1466,8 +1742,7 @@ class DesignController extends Controller
             'downloadable_kits' => 'nullable|array',
         ]);
 
-        $auth = $this->resolveAuthUser($request);
-        $userId = $auth->id ?? 17;
+        $userId = $this->requireAuthUser($request)->id;
 
         // Generate a clean slug
         $baseSlug = preg_replace('/[^a-z0-9]+/i', '_', strtolower(trim($validated['name'])));
@@ -1490,9 +1765,8 @@ class DesignController extends Controller
             'slug' => $slug,
             'name' => $validated['name'],
             'description' => $validated['description'] ?? 'Approved brand identity guidelines and asset package.',
-            'applicable_entity' => $validated['applicable_entity'] ?? ($validated['institution_or_client'] ?? 'External Entity'),
-            'institution_or_client' => $validated['institution_or_client'] ?? $validated['applicable_entity'],
-            'associated_projects' => isset($validated['associated_projects']) ? json_encode($validated['associated_projects']) : json_encode([]),
+            'applicable_entity' => $validated['applicable_entity'] ?? $validated['institution_or_client'] ?? 'External Entity',
+            'institution_or_client' => $validated['institution_or_client'] ?? $validated['applicable_entity'] ?? null,
             'branding_portal_url' => $validated['branding_portal_url'] ?? null,
             'logo_url' => $validated['logo_url'] ?? null,
             'brand_colors' => isset($validated['brand_colors']) ? json_encode($validated['brand_colors']) : json_encode([]),
@@ -1531,7 +1805,6 @@ class DesignController extends Controller
             'description' => 'nullable|string',
             'applicable_entity' => 'nullable|string|max:150',
             'institution_or_client' => 'nullable|string|max:150',
-            'associated_projects' => 'nullable|array',
             'branding_portal_url' => 'nullable|string|max:255',
             'logo_url' => 'nullable|string|max:255',
             'brand_colors' => 'nullable|array',
@@ -1541,15 +1814,13 @@ class DesignController extends Controller
             'is_active' => 'nullable|boolean',
         ]);
 
-        $auth = $this->resolveAuthUser($request);
-        $userId = $auth->id ?? 17;
+        $userId = $this->requireAuthUser($request)->id;
 
         $updateData = ['updated_at' => Carbon::now()];
         if (isset($validated['name'])) $updateData['name'] = $validated['name'];
         if (isset($validated['description'])) $updateData['description'] = $validated['description'];
         if (isset($validated['applicable_entity'])) $updateData['applicable_entity'] = $validated['applicable_entity'];
         if (isset($validated['institution_or_client'])) $updateData['institution_or_client'] = $validated['institution_or_client'];
-        if (isset($validated['associated_projects'])) $updateData['associated_projects'] = json_encode($validated['associated_projects']);
         if (isset($validated['branding_portal_url'])) $updateData['branding_portal_url'] = $validated['branding_portal_url'];
         if (isset($validated['logo_url'])) $updateData['logo_url'] = $validated['logo_url'];
         if (isset($validated['brand_colors'])) $updateData['brand_colors'] = json_encode($validated['brand_colors']);
@@ -1593,15 +1864,65 @@ class DesignController extends Controller
             'updated_at' => Carbon::now(),
         ]);
 
-        $auth = $this->resolveAuthUser($request);
-        $userId = $auth->id ?? 17;
-        $statusStr = $newStatus ? 'activated' : 'deactivated';
+        $userId = $this->requireAuthUser($request)->id;
+        $statusStr = $newStatus ? 'restored' : 'archived';
         $this->logAudit(null, $userId, 'brand_kit_status_changed', (string)$kit->is_active, (string)$newStatus, "Brand kit '{$kit->name}' {$statusStr}");
 
         return response()->json([
             'status' => 'success',
             'message' => "Brand Kit '{$kit->name}' {$statusStr} successfully.",
             'is_active' => $newStatus,
+        ]);
+    }
+
+    /**
+     * @route DELETE /api/design/brand-kits/{id}
+     * Permanently delete an unused Brand Kit (blocks if referenced by tickets or assets)
+     */
+    public function deleteBrandKit(Request $request, $id)
+    {
+        $kit = DB::table('design_brand_kits')->where('slug', $id)->orWhere('id', $id)->first();
+        if (!$kit) {
+            return response()->json(['status' => 'error', 'message' => 'Brand Kit not found'], 404);
+        }
+
+        if ($kit->slug === 'rlabz_core') {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'The default RLabZ Core Brand Kit cannot be deleted.',
+            ], 422);
+        }
+
+        $ticketRefs = DB::table('design_tickets')
+            ->where('brand_kit_name', $kit->name)
+            ->orWhere('brand_kit_name', $kit->slug)
+            ->count();
+
+        $assetRefs = DB::table('design_assets')
+            ->where('brand_kit_name', $kit->name)
+            ->orWhere('brand_kit_name', $kit->slug)
+            ->count();
+
+        if ($ticketRefs > 0 || $assetRefs > 0) {
+            return response()->json([
+                'status' => 'error',
+                'in_use' => true,
+                'ticket_count' => $ticketRefs,
+                'asset_count' => $assetRefs,
+                'message' => "Cannot permanently delete '{$kit->name}': it is referenced by {$ticketRefs} design ticket(s) and {$assetRefs} asset(s). Archive this Brand Kit instead to preserve historical records.",
+            ], 422);
+        }
+
+        $userId = $this->requireAuthUser($request)->id;
+
+        DB::transaction(function () use ($kit, $userId) {
+            DB::table('design_brand_kits')->where('id', $kit->id)->delete();
+            $this->logAudit(null, $userId, 'brand_kit_deleted', $kit->name, null, "Permanently deleted unused Brand Kit: {$kit->name} ({$kit->slug})");
+        });
+
+        return response()->json([
+            'status' => 'success',
+            'message' => "Brand Kit '{$kit->name}' deleted permanently.",
         ]);
     }
 
@@ -1765,7 +2086,7 @@ class DesignController extends Controller
         );
 
         $auth = $this->resolveAuthUser($request);
-        $actorId = $auth['id'] ?? ($auth['sub'] ?? 17);
+        $actorId = $auth->id ?? ($auth->sub ?? null);
         $this->logAudit(null, $actorId, 'team_member_added', null, [
             'user_id' => $userId,
             'name' => $user->name,
@@ -1821,7 +2142,7 @@ class DesignController extends Controller
         ]);
 
         // Student Profile (if student designer)
-        if ($isStudent && Schema::hasTable('student_profiles')) {
+        if ($isStudent) {
             DB::table('student_profiles')->insert([
                 'student_id' => $userId,
                 'course' => $validated['course'] ?? 'MCA',
@@ -1846,7 +2167,7 @@ class DesignController extends Controller
         ]);
 
         $auth = $this->resolveAuthUser($request);
-        $actorId = $auth['id'] ?? ($auth['sub'] ?? 17);
+        $actorId = $auth->id ?? ($auth->sub ?? null);
         $this->logAudit(null, $actorId, 'designer_account_created', null, [
             'user_id' => $userId,
             'name' => $validated['name'],
@@ -1885,7 +2206,7 @@ class DesignController extends Controller
         ]);
 
         $auth = $this->resolveAuthUser($request);
-        $actorId = $auth['id'] ?? ($auth['sub'] ?? 17);
+        $actorId = $auth->id ?? ($auth->sub ?? null);
         $action = $newActive ? 'membership_activated' : 'membership_deactivated';
         $user = DB::table('users')->where('id', $id)->first();
         $userName = $user ? $user->name : "User #{$id}";
@@ -1906,18 +2227,18 @@ class DesignController extends Controller
     public function updateUserProfile(Request $request, $id)
     {
         $auth = $this->resolveAuthUser($request);
-        if ($auth && $auth->role === 'student') {
-            if ($auth->id != $id) {
+        $role = strtolower((string) ($auth->role ?? ''));
+        if (!in_array($role, ['design_head', 'admin'], true)) {
+            if (($auth->id ?? null) != $id) {
                 return response()->json([
                     'status' => 'error',
-                    'message' => 'Forbidden: Students cannot edit other team members.'
+                    'message' => 'Forbidden: You cannot edit other team members.'
                 ], 403);
             }
-            // Students can maintain their own skill tags, but cannot elevate access or alter administrative capacity/division
             if ($request->has('is_active') || $request->has('division') || $request->has('weekly_capacity_hours')) {
                 return response()->json([
                     'status' => 'error',
-                    'message' => 'Forbidden: Students cannot modify administrative workspace access, division, or capacity allocation.'
+                    'message' => 'Forbidden: You cannot modify administrative workspace access, division, or capacity allocation.'
                 ], 403);
             }
         }
@@ -1989,7 +2310,7 @@ class DesignController extends Controller
         DB::table('design_tickets')->where('id', $id)->update($update);
 
         $auth = $this->resolveAuthUser($request);
-        $actorId = $auth['id'] ?? ($auth['sub'] ?? 17);
+        $actorId = $auth->id ?? ($auth->sub ?? null);
         $this->logAudit($id, $actorId, 'reassigned', $prevAssignee, $newAssignee, $validated['reason']);
 
         // Notify new designer
@@ -2014,7 +2335,10 @@ class DesignController extends Controller
     public function getNotifications(Request $request)
     {
         $auth = $this->resolveAuthUser($request);
-        $userId = $auth->id ?? 17;
+        $userId = $auth->id ?? ($auth->sub ?? null);
+        if (!$userId) {
+            return response()->json(['error' => 'Unauthorized'], 401);
+        }
 
         $notifs = DB::table('notifications')
             ->where('user_id', $userId)
@@ -2022,16 +2346,21 @@ class DesignController extends Controller
             ->limit(30)
             ->get();
 
-        // Synthesize Action Items matching Finance layout
-        $allTickets = DB::table('design_tickets')
+        // Synthesize Action Items matching Finance layout (scoped for students)
+        $ticketsQuery = DB::table('design_tickets')
             ->leftJoin('projects', 'design_tickets.project_id', '=', 'projects.id')
             ->leftJoin('users as designers', 'design_tickets.assigned_to', '=', 'designers.id')
             ->select(
                 'design_tickets.*',
                 'projects.title as project_title',
                 'designers.name as assigned_to_name'
-            )
-            ->get();
+            );
+
+        if (strtolower((string) ($auth->role ?? '')) === 'student') {
+            $ticketsQuery->where('design_tickets.assigned_to', $userId);
+        }
+
+        $allTickets = $ticketsQuery->get();
 
         $alerts = [];
         $now = Carbon::now();
@@ -2142,7 +2471,26 @@ class DesignController extends Controller
      */
     public function markNotificationRead(Request $request, $id)
     {
-        DB::table('notifications')->where('id', $id)->update(['is_read' => 1]);
+        $auth = $this->resolveAuthUser($request);
+        $userId = $auth->id ?? ($auth->sub ?? null);
+        if (!$userId) {
+            return response()->json(['error' => 'Unauthorized'], 401);
+        }
+
+        $notification = DB::table('notifications')->where('id', $id)->first();
+        if (!$notification) {
+            return response()->json(['error' => 'Notification not found'], 404);
+        }
+
+        if ((int) $notification->user_id !== (int) $userId) {
+            return response()->json(['error' => 'Forbidden: Cannot mark another user\'s notification as read'], 403);
+        }
+
+        DB::table('notifications')
+            ->where('id', $id)
+            ->where('user_id', $userId)
+            ->update(['is_read' => 1]);
+
         return response()->json(['status' => 'success']);
     }
 
@@ -2175,6 +2523,78 @@ class DesignController extends Controller
         return response()->json([
             'status' => 'success',
             'data' => $logs,
+        ]);
+    }
+
+    /**
+     * @route POST /api/design/tickets/{id}/time-log
+     * Record design time spent on a ticket.
+     */
+    public function logTicketTime(Request $request, $id)
+    {
+        $user = $this->requireAuthUser($request);
+
+        $ticket = DB::table('design_tickets')->where('id', $id)->first();
+        if (!$ticket) {
+            return response()->json(['status' => 'error', 'message' => 'Ticket not found'], 404);
+        }
+
+        $permissions = is_array($user->permissions ?? null) ? $user->permissions : [];
+        $isGlobalManager = in_array($user->role ?? '', ['admin', 'design_head'], true)
+            || in_array('system.admin', $permissions, true);
+
+        if (!$isGlobalManager && (int) $ticket->assigned_to !== (int) $user->id) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Unauthorized: You can only log time on tickets assigned to you.',
+            ], 403);
+        }
+
+        $validated = $request->validate([
+            'hours' => 'required|numeric|min:0.25|max:24',
+            'description' => 'required|string|max:1000',
+        ]);
+
+        $hours = (float) $validated['hours'];
+        $description = trim($validated['description']);
+        $previousHours = (float) ($ticket->actual_hours_logged ?? 0);
+        $newTotal = $previousHours + $hours;
+
+        DB::transaction(function () use ($id, $hours, $user, $previousHours, $newTotal, $description) {
+            DB::table('design_tickets')->where('id', $id)->update([
+                'actual_hours_logged' => DB::raw("COALESCE(actual_hours_logged, 0) + {$hours}"),
+                'updated_at' => Carbon::now(),
+            ]);
+
+            DB::table('design_work_logs')->insert([
+                'ticket_id' => $id,
+                'user_id' => $user->id,
+                'work_date' => Carbon::now()->toDateString(),
+                'hours_worked' => $hours,
+                'notes' => $description,
+                'approval_status' => 'approved',
+                'approved_by' => $user->id,
+                'approved_at' => Carbon::now(),
+                'created_at' => Carbon::now(),
+                'updated_at' => Carbon::now(),
+            ]);
+
+            DB::table('design_audit_logs')->insert([
+                'ticket_id' => $id,
+                'user_id' => $user->id,
+                'action' => 'time_logged',
+                'previous_value' => (string) $previousHours,
+                'new_value' => (string) $newTotal,
+                'reason' => $description,
+                'created_at' => Carbon::now(),
+                'updated_at' => Carbon::now(),
+            ]);
+        });
+
+        return response()->json([
+            'status' => 'success',
+            'message' => "Logged {$hours} hours successfully.",
+            'total_hours' => $newTotal,
         ]);
     }
 }

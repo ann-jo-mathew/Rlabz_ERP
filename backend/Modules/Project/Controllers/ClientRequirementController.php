@@ -14,42 +14,86 @@ class ClientRequirementController extends Controller
     private function checkPermission(Request $request, $permission)
     {
         $user = $request->input('auth_user');
-        $role = $user['role'] ?? '';
-        $permissions = $user['permissions'] ?? [];
+        if (!is_array($user)) {
+            abort(401, 'Unauthorized');
+        }
 
-        if ($role === 'director') {
-            if ($permission === 'project.client_requirements.view') {
-                return;
-            }
+        $role = strtolower((string) ($user['role'] ?? ''));
+
+        if ($role === 'director' && $permission !== 'project.client_requirements.view') {
             abort(403, 'Forbidden: Director has read-only access to client requirements');
         }
 
-        if (in_array($role, ['developer', 'coordinator', 'admin'])) {
-            return;
-        }
+        $permissionsConfigured = array_key_exists('permissions_configured', $user)
+            ? (bool) $user['permissions_configured']
+            : (array_key_exists('permissions', $user) && $user['permissions'] !== null);
 
-        if ($permission === 'project.client_requirements.view' && in_array($role, ['faculty', 'student'])) {
-            return;
-        }
-
-        if (!in_array($permission, $permissions)) {
+        if (!$permissionsConfigured) {
+            if (in_array($role, ['developer', 'coordinator', 'admin'], true)) {
+                return;
+            }
+            if ($permission === 'project.client_requirements.view' && in_array($role, ['director', 'faculty', 'student'], true)) {
+                return;
+            }
             abort(403, 'Forbidden: Missing permission ' . $permission);
         }
+
+        $permissions = $user['permissions'] ?? [];
+        if (!is_array($permissions)) {
+            abort(403, 'Forbidden: Missing permission ' . $permission);
+        }
+
+        if (in_array('system.admin', $permissions, true)) {
+            return;
+        }
+
+        if (!in_array($permission, $permissions, true)) {
+            abort(403, 'Forbidden: Missing permission ' . $permission);
+        }
+    }
+
+    private function canViewProjectRequirements(array $user, int $projectId): bool
+    {
+        $role = strtolower((string) ($user['role'] ?? ''));
+        $permissions = is_array($user['permissions'] ?? null) ? $user['permissions'] : [];
+        $userId = $user['sub'] ?? null;
+
+        if (in_array('system.admin', $permissions, true) || in_array('project.view_global', $permissions, true)) {
+            return true;
+        }
+        if (in_array($role, ['director', 'coordinator', 'developer', 'admin'], true)) {
+            return true;
+        }
+        if (!$userId) {
+            return false;
+        }
+        if ($role === 'faculty') {
+            return DB::table('project_faculty')->where('project_id', $projectId)->where('faculty_id', $userId)->exists();
+        }
+        if ($role === 'student') {
+            return DB::table('project_student')->where('project_id', $projectId)->where('student_id', $userId)->exists()
+                || DB::table('module_student')
+                    ->join('modules', 'modules.id', '=', 'module_student.module_id')
+                    ->where('modules.project_id', $projectId)
+                    ->where('module_student.student_id', $userId)
+                    ->exists();
+        }
+        return false;
     }
 
     public function index(Request $request, $projectId)
     {
         $this->checkPermission($request, 'project.client_requirements.view');
-        
-        $requirements = [];
-        if (Schema::hasTable('client_requirements')) {
-            $query = ClientRequirement::with(['uploader:id,name', 'task:id,title', 'changes'])
-                ->where('project_id', $projectId);
-            if (Schema::hasColumn('client_requirements', 'uploaded_on')) {
-                $query->latest('uploaded_on');
-            }
-            $requirements = $query->get();
+
+        $user = $request->input('auth_user') ?? [];
+        if (!$this->canViewProjectRequirements($user, (int) $projectId)) {
+            return response()->json(['error' => 'Forbidden: Not assigned to this project'], 403);
         }
+        
+        $query = ClientRequirement::with(['uploader:id,name', 'task:id,title', 'changes'])
+            ->where('project_id', $projectId)
+            ->latest('uploaded_on');
+        $requirements = $query->get();
 
         return response()->json(['status' => 'success', 'data' => $requirements]);
     }
@@ -57,6 +101,11 @@ class ClientRequirementController extends Controller
     public function store(Request $request, $projectId)
     {
         $this->checkPermission($request, 'project.client_requirements.create');
+
+        $user = $request->input('auth_user') ?? [];
+        if (!$this->canViewProjectRequirements($user, (int) $projectId)) {
+            return response()->json(['error' => 'Forbidden: You are not assigned to this project'], 403);
+        }
 
         $validated = $request->validate([
             'title' => 'nullable|string',
@@ -76,75 +125,108 @@ class ClientRequirementController extends Controller
             }
         }
 
-        if (Schema::hasTable('client_requirements')) {
-            $userId = $request->input('auth_user')['sub'] ?? ($request->input('auth_user')['id'] ?? null);
-            $insert = [
-                'project_id' => $projectId,
-                'description' => $validated['description'],
-            ];
-            if (Schema::hasColumn('client_requirements', 'task_id') && !empty($validated['task_id'])) {
-                $insert['task_id'] = $validated['task_id'];
-            }
-            if (Schema::hasColumn('client_requirements', 'title') && !empty($validated['title'])) {
-                $insert['title'] = $validated['title'];
-            }
-            if (Schema::hasColumn('client_requirements', 'document_path')) {
-                $insert['document_path'] = $validated['document_path'] ?? null;
-            }
-            if (Schema::hasColumn('client_requirements', 'uploaded_by')) {
-                $insert['uploaded_by'] = $userId;
-            }
-            if (Schema::hasColumn('client_requirements', 'uploaded_on')) {
-                $insert['uploaded_on'] = $validated['uploaded_on'] ?? now();
-            }
-            if (Schema::hasColumn('client_requirements', 'status')) {
-                $insert['status'] = 'new';
-            }
-            if (Schema::hasColumn('client_requirements', 'created_at')) {
-                $insert['created_at'] = now();
-                $insert['updated_at'] = now();
-            }
-
-            $id = DB::table('client_requirements')->insertGetId($insert);
-            $record = ClientRequirement::with(['uploader:id,name', 'task:id,title'])->find($id);
-            return response()->json(['status' => 'success', 'data' => $record ?: ['id' => $id]], 201);
+        $userId = $request->input('auth_user')['sub'] ?? null;
+        if (!$userId) {
+            return response()->json(['error' => 'Unauthorized'], 401);
         }
-        
-        return response()->json(['error' => 'Table not found'], 500);
+        $insert = [
+            'project_id' => $projectId,
+            'description' => $validated['description'],
+            'document_path' => $validated['document_path'] ?? null,
+            'uploaded_by' => $userId,
+            'uploaded_on' => $validated['uploaded_on'] ?? now(),
+        ];
+        if (!empty($validated['task_id'])) {
+            $insert['task_id'] = $validated['task_id'];
+        }
+        if (Schema::hasColumn('client_requirements', 'title') && !empty($validated['title'])) {
+            $insert['title'] = $validated['title'];
+        }
+        if (Schema::hasColumn('client_requirements', 'status')) {
+            $insert['status'] = 'new';
+        }
+        if (Schema::hasColumn('client_requirements', 'created_at')) {
+            $insert['created_at'] = now();
+            $insert['updated_at'] = now();
+        }
+
+        $id = DB::table('client_requirements')->insertGetId($insert);
+        $record = ClientRequirement::with(['uploader:id,name', 'task:id,title'])->find($id);
+        return response()->json(['status' => 'success', 'data' => $record ?: ['id' => $id]], 201);
     }
 
     public function update(Request $request, $id)
     {
         $this->checkPermission($request, 'project.client_requirements.create');
-        
+
+        $old = DB::table('client_requirements')->where('id', $id)->first();
+        if (!$old) {
+            return response()->json(['error' => 'Client requirement not found'], 404);
+        }
+
+        $user = $request->input('auth_user') ?? [];
+        $projectId = (int) $old->project_id;
+        if ($request->filled('project_id') && (int) $request->input('project_id') !== $projectId) {
+            return response()->json(['error' => 'Forbidden: Cannot reassign requirement to another project'], 403);
+        }
+
+        if (!$this->canViewProjectRequirements($user, $projectId)) {
+            return response()->json(['error' => 'Forbidden: You are not assigned to this project'], 403);
+        }
+
         $request->validate([
             'title' => 'string',
             'description' => 'string',
             'status' => 'string'
         ]);
 
-        if (Schema::hasTable('client_requirements')) {
-            $old = DB::table('client_requirements')->where('id', $id)->first();
-            
-            DB::table('client_requirements')->where('id', $id)->update(array_merge(
-                $request->only(['title', 'description', 'status']),
-                ['updated_at' => now()]
-            ));
-
-            if (Schema::hasTable('requirement_changes') && $old) {
-                DB::table('requirement_changes')->insert([
-                    'client_requirement_id' => $id,
-                    'project_id' => $old->project_id,
-                    'previous_value' => json_encode($old),
-                    'updated_value' => json_encode($request->all()),
-                    'changed_by' => $request->input('auth_user')['sub'] ?? 1,
-                    'created_at' => now()
-                ]);
-            }
-
-            return response()->json(['status' => 'success']);
+        $userId = $request->input('auth_user')['sub'] ?? null;
+        if (!$userId) {
+            return response()->json(['error' => 'Unauthorized'], 401);
         }
 
-        return response()->json(['error' => 'Table not found'], 500);
+        $updateData = [];
+        foreach (['title', 'description', 'status', 'document_path'] as $col) {
+            if ($request->has($col) && Schema::hasColumn('client_requirements', $col)) {
+                $updateData[$col] = $request->input($col);
+            }
+        }
+        if (Schema::hasColumn('client_requirements', 'updated_at')) {
+            $updateData['updated_at'] = now();
+        }
+        if (!empty($updateData)) {
+            DB::table('client_requirements')->where('id', $id)->update($updateData);
+        }
+
+        $newDescription = $request->input('description', $old->description ?? '');
+        $changeDesc = trim((string) $request->input('change_description', ''));
+        if ($changeDesc === '') {
+            $changeDesc = 'Updated requirement details';
+        }
+
+        $now = now();
+        $changeData = [
+            'client_requirement_id' => $id,
+            'previous_description' => $old->description ?? null,
+            'new_description' => $newDescription,
+            'change_description' => $changeDesc,
+            'requested_by' => $userId,
+            'status' => 'approved',
+            'approved_by' => $userId,
+            'approved_at' => $now,
+            'changed_on' => $now,
+            'previous_value' => json_encode($old),
+            'updated_value' => json_encode($request->only(['title', 'description', 'status'])),
+            'changed_by' => $userId,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ];
+        if (Schema::hasColumn('requirement_changes', 'project_id')) {
+            $changeData['project_id'] = $projectId;
+        }
+
+        DB::table('requirement_changes')->insert($changeData);
+
+        return response()->json(['status' => 'success']);
     }
 }

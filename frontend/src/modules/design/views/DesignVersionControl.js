@@ -1,6 +1,6 @@
 import { API_BASE } from '@/core/config/api.js';
 import { updateDesignSidebar } from '../layouts/DesignLayout.js';
-import { openTicketStudioModal, getStatusBadge } from '../utils/ticketModal.js';
+import { openTicketStudioModal, getStatusBadge, resolveMediaUrl, renderProjectBadge } from '../utils/ticketModal.js';
 import Swal from 'sweetalert2';
 import '../design.css';
 
@@ -13,8 +13,9 @@ export async function DesignVersionControl(route, router) {
   const token = localStorage.getItem('token');
   const headers = token ? { Authorization: `Bearer ${token}` } : {};
 
+  const urlTicketId = new URLSearchParams(window.location.search).get('ticket');
   let tickets = [];
-  let selectedTicketId = null;
+  let selectedTicketId = urlTicketId ? Number(urlTicketId) : null;
   let activeDetail = null;
 
   async function loadData() {
@@ -22,7 +23,15 @@ export async function DesignVersionControl(route, router) {
       const res = await fetch(`${API_BASE}/design/tickets`, { headers });
       if (res.ok) {
         const data = await res.json();
-        tickets = data.data || [];
+        const rawTickets = data.data || [];
+        // Prioritize tickets with submitted/in-review deliverables and uploaded versions
+        const priorityRank = (item) => {
+          if (['Submitted', 'In Review'].includes(item.status)) return 0;
+          if (item.current_version_id || item.current_version_number) return 1;
+          if (item.status === 'Revision') return 2;
+          return 3;
+        };
+        tickets = [...rawTickets].sort((a, b) => priorityRank(a) - priorityRank(b));
         if (tickets.length > 0 && !selectedTicketId) {
           selectedTicketId = tickets[0].id;
         }
@@ -37,15 +46,7 @@ export async function DesignVersionControl(route, router) {
     render();
   }
 
-  function resolveMediaUrl(url) {
-    if (!url) return '';
-    if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('blob:')) return url;
-    if (url.startsWith('/storage/')) {
-      const origin = API_BASE.replace(/\/api\/?$/, '');
-      return `${origin}${url}`;
-    }
-    return url;
-  }
+  // Media URL normalization is shared via resolveMediaUrl in ../utils/ticketModal.js
 
   function render() {
     const t = activeDetail?.ticket;
@@ -70,7 +71,7 @@ export async function DesignVersionControl(route, router) {
             <select id="select-active-ticket" class="design-select" style="min-width: 250px;">
               ${tickets.map(item => `
                 <option value="${item.id}" ${item.id == selectedTicketId ? 'selected' : ''}>
-                  ${item.ticket_number} - ${item.title.slice(0, 32)}...
+                  ${item.ticket_number} [${item.status}${item.current_version_number ? ` · V${item.current_version_number}` : ''}] - ${(item.title || '').slice(0, 28)} (${item.assigned_to_name || 'Unassigned'})
                 </option>
               `).join('')}
             </select>
@@ -83,11 +84,11 @@ export async function DesignVersionControl(route, router) {
           <!-- Active Ticket Banner -->
           <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;">
             <div>
-              <div style="display: flex; align-items: center; gap: 8px;">
+              <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                 <span style="font-family: monospace; font-weight: 800; font-size: 1.05rem; color: #2563eb;">${t.ticket_number}</span>
                 ${getStatusBadge(t.status)}
                 ${t.brand_kit_name ? `<span class="asset-brand-badge">🎨 ${t.brand_kit_name}</span>` : ''}
-                ${t.project_title ? `<span class="asset-project-badge">📁 ${t.project_title}</span>` : ''}
+                ${renderProjectBadge(t, { compact: true })}
               </div>
               <h3 style="margin: 4px 0 0 0; font-size: 1.15rem; color: #0f172a;">${t.title}</h3>
               <div style="font-size: 0.78rem; color: #64748b; margin-top: 4px;">

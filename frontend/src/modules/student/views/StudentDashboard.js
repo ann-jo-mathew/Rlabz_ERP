@@ -298,6 +298,9 @@ export async function StudentDashboard(route, router) {
             ${unreadCount > 0 ? `<span class="student-drawer-count">${unreadCount} Unread</span>` : `<span class="student-drawer-count">${notifications.length} Total</span>`}
           </div>
           <div style="display: flex; align-items: center; gap: 8px;">
+            <a href="/student/notifications" class="fin-btn outline sm" id="student-drawer-top-view-all" style="font-size: 0.75rem; padding: 4px 10px; font-weight: 700; text-decoration: none; border-radius: 6px;">
+              View All ↗
+            </a>
             ${unreadCount > 0 ? `
               <button type="button" id="student-btn-mark-all-read" style="background: none; border: 1px solid var(--border-color, #cbd5e1); border-radius: 6px; padding: 4px 10px; font-size: 0.75rem; font-weight: 600; color: #059669; cursor: pointer; transition: all 0.2s ease;">
                 Mark all read

@@ -969,23 +969,24 @@ export async function ProjectDashboard(route, router) {
         const avgProgress = totalCount > 0
           ? Math.round(filteredAll.reduce((sum, p) => sum + computeProgress(p), 0) / totalCount)
           : 0;
-        const cardStyle = 'background:var(--surface-card); border:1px solid var(--border-color); border-radius:12px; padding:0.9rem 1rem;';
+        kpiStrip.className = 'fin-kpi-strip';
+        kpiStrip.style.cssText = 'margin-bottom:1.25rem;';
         kpiStrip.innerHTML = `
-          <div style="${cardStyle}">
-            <div style="font-size:0.74rem; color:var(--text-muted); font-weight:700; text-transform:uppercase;">Total Projects</div>
-            <div style="font-size:1.45rem; font-weight:800; color:var(--text-main); margin-top:0.2rem;">${totalCount}</div>
+          <div class="fin-kpi-card blue">
+            <div class="kpi-label">Total Projects</div>
+            <div class="kpi-value">${totalCount}</div>
           </div>
-          <div style="${cardStyle}">
-            <div style="font-size:0.74rem; color:var(--text-muted); font-weight:700; text-transform:uppercase;">In Progress</div>
-            <div style="font-size:1.45rem; font-weight:800; color:#2563eb; margin-top:0.2rem;">${inProgressCount}</div>
+          <div class="fin-kpi-card teal">
+            <div class="kpi-label">In Progress</div>
+            <div class="kpi-value">${inProgressCount}</div>
           </div>
-          <div style="${cardStyle}">
-            <div style="font-size:0.74rem; color:var(--text-muted); font-weight:700; text-transform:uppercase;">Urgent</div>
-            <div style="font-size:1.45rem; font-weight:800; color:#dc2626; margin-top:0.2rem;">${urgentCount}</div>
+          <div class="fin-kpi-card danger">
+            <div class="kpi-label">Urgent</div>
+            <div class="kpi-value">${urgentCount}</div>
           </div>
-          <div style="${cardStyle}">
-            <div style="font-size:0.74rem; color:var(--text-muted); font-weight:700; text-transform:uppercase;">Average Progress</div>
-            <div style="font-size:1.45rem; font-weight:800; color:#059669; margin-top:0.2rem;">${avgProgress}%</div>
+          <div class="fin-kpi-card dark-green">
+            <div class="kpi-label">Average Progress</div>
+            <div class="kpi-value">${avgProgress}%</div>
           </div>
         `;
       }

@@ -325,44 +325,44 @@ export function FacultyVerifyTasks() {
 
             <!-- WORK LOGS SECTION -->
             <div style="margin-bottom: 2rem;">
-                    <!-- Metrics Cards (Polished Modern ERP Cards) -->
-                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1.25rem; margin-bottom: 1.5rem;">
-                        <div class="faculty-stat-card-interactive" style="background: var(--surface-card); padding: 1.25rem 1.5rem; border-radius: 12px; border: 1px solid var(--border-color, var(--border-subtle)); box-shadow: 0 1px 3px rgba(0,0,0,0.04); display: flex; align-items: center; justify-content: space-between;">
+                    <!-- Metrics Cards (Finance Standardized ERP Cards) -->
+                    <div class="fin-kpi-strip" style="margin-bottom: 1.5rem;">
+                        <div class="faculty-stat-card-interactive fin-kpi-card blue" style="display: flex; align-items: center; justify-content: space-between;">
                             <div>
-                                <span style="font-size: 0.76rem; color: var(--text-muted, var(--text-muted)); font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; display: block; margin-bottom: 0.35rem;">Total Logs</span>
-                                <div style="font-size: 1.6rem; font-weight: 700; color: var(--text-primary); line-height: 1.1;">${totalLogs}</div>
+                                <div class="kpi-label">Total Logs</div>
+                                <div class="kpi-value">${totalLogs}</div>
                             </div>
-                            <div style="width: 44px; height: 44px; border-radius: 10px; background: #f1f5f9; color: #475569; display: flex; align-items: center; justify-content: center; font-size: 1.2rem;">
+                            <div class="fin-kpi-icon-badge">
                                 ${iconFile}
                             </div>
                         </div>
 
-                        <div class="faculty-stat-card-interactive" style="background: var(--surface-card); padding: 1.25rem 1.5rem; border-radius: 12px; border: 1px solid var(--border-color, var(--border-subtle)); box-shadow: 0 1px 3px rgba(0,0,0,0.04); display: flex; align-items: center; justify-content: space-between;">
+                        <div class="faculty-stat-card-interactive fin-kpi-card teal" style="display: flex; align-items: center; justify-content: space-between;">
                             <div>
-                                <span style="font-size: 0.76rem; color: var(--text-muted, var(--text-muted)); font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; display: block; margin-bottom: 0.35rem;">Total Hours</span>
-                                <div style="font-size: 1.6rem; font-weight: 700; color: var(--primary); line-height: 1.1;">${totalHours} <span style="font-size: 0.95rem; font-weight: 600; color: var(--text-muted);">hrs</span></div>
+                                <div class="kpi-label">Total Hours</div>
+                                <div class="kpi-value">${totalHours} <span style="font-size: 0.95rem; font-weight: 600; opacity: 0.85;">hrs</span></div>
                             </div>
-                            <div style="width: 44px; height: 44px; border-radius: 10px; background: var(--primary-light); color: var(--primary); display: flex; align-items: center; justify-content: center; font-size: 1.2rem;">
+                            <div class="fin-kpi-icon-badge">
                                 ${iconClock}
                             </div>
                         </div>
 
-                        <div class="faculty-stat-card-interactive" style="background: var(--surface-card); padding: 1.25rem 1.5rem; border-radius: 12px; border: 1px solid var(--border-color, var(--border-subtle)); box-shadow: 0 1px 3px rgba(0,0,0,0.04); display: flex; align-items: center; justify-content: space-between;">
+                        <div class="faculty-stat-card-interactive fin-kpi-card dark-green" style="display: flex; align-items: center; justify-content: space-between;">
                             <div>
-                                <span style="font-size: 0.76rem; color: var(--text-muted, var(--text-muted)); font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; display: block; margin-bottom: 0.35rem;">Approved</span>
-                                <div style="font-size: 1.6rem; font-weight: 700; color: #16a34a; line-height: 1.1;">${approvedLogsCount}</div>
+                                <div class="kpi-label">Approved</div>
+                                <div class="kpi-value">${approvedLogsCount}</div>
                             </div>
-                            <div style="width: 44px; height: 44px; border-radius: 10px; background: var(--bg-main); color: #16a34a; display: flex; align-items: center; justify-content: center; font-size: 1.2rem;">
+                            <div class="fin-kpi-icon-badge">
                                 ${iconCheckCircle}
                             </div>
                         </div>
 
-                        <div class="faculty-stat-card-interactive" style="background: var(--surface-card); padding: 1.25rem 1.5rem; border-radius: 12px; border: 1px solid var(--border-color, var(--border-subtle)); box-shadow: 0 1px 3px rgba(0,0,0,0.04); display: flex; align-items: center; justify-content: space-between;">
+                        <div class="faculty-stat-card-interactive fin-kpi-card warning" style="display: flex; align-items: center; justify-content: space-between;">
                             <div>
-                                <span style="font-size: 0.76rem; color: var(--text-muted, var(--text-muted)); font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; display: block; margin-bottom: 0.35rem;">Pending Approval</span>
-                                <div style="font-size: 1.6rem; font-weight: 700; color: #d97706; line-height: 1.1;">${pendingLogsCount}</div>
+                                <div class="kpi-label">Pending Approval</div>
+                                <div class="kpi-value">${pendingLogsCount}</div>
                             </div>
-                            <div style="width: 44px; height: 44px; border-radius: 10px; background: #fffbeb; color: #d97706; display: flex; align-items: center; justify-content: center; font-size: 1.2rem;">
+                            <div class="fin-kpi-icon-badge">
                                 ${iconAlert}
                             </div>
                         </div>
@@ -836,8 +836,8 @@ export function FacultyVerifyTasks() {
             const headers = {
                 ...(token ? { 'Authorization': `Bearer ${token}` } : {})
             };
-            const queryParam = storedUser?.email ? `&email=${encodeURIComponent(storedUser.email)}` : '';
-            const res = await fetch(`${apiBase}/faculty/projects/${projectId}/student-reports/download?token=${encodeURIComponent(token || '')}${queryParam}`, {
+            const queryParam = storedUser?.email ? `?email=${encodeURIComponent(storedUser.email)}` : '';
+            const res = await fetch(`${apiBase}/faculty/projects/${projectId}/student-reports/download${queryParam}`, {
                 method: 'GET',
                 headers
             });
@@ -897,16 +897,16 @@ export function FacultyVerifyTasks() {
                 'Content-Type': 'application/json',
                 ...(token ? { 'Authorization': `Bearer ${token}` } : {})
             };
-            const queryParam = storedUser?.email ? `&email=${encodeURIComponent(storedUser.email)}` : '';
+            const emailQuery = storedUser?.email ? `email=${encodeURIComponent(storedUser.email)}&` : '';
             
             // First attempt to fetch reports filtered by type=weekly from student_reports
-            let res = await fetch(`${apiBase}/faculty/projects/${projectId}/student-reports/download?token=${encodeURIComponent(token || '')}${queryParam}&format=json&type=weekly`, { headers });
+            let res = await fetch(`${apiBase}/faculty/projects/${projectId}/student-reports/download?${emailQuery}format=json&type=weekly`, { headers });
             let data = res.ok ? await res.json().catch(() => null) : null;
             let reports = (data && data.reports && data.reports.length > 0) ? data.reports : [];
 
             // If no explicit weekly type, fetch all reports from student_reports for this project
             if (reports.length === 0) {
-                res = await fetch(`${apiBase}/faculty/projects/${projectId}/student-reports/download?token=${encodeURIComponent(token || '')}${queryParam}&format=json`, { headers });
+                res = await fetch(`${apiBase}/faculty/projects/${projectId}/student-reports/download?${emailQuery}format=json`, { headers });
                 if (res.ok) {
                     data = await res.json().catch(() => null);
                     reports = (data && data.reports && data.reports.length > 0) ? data.reports : [];

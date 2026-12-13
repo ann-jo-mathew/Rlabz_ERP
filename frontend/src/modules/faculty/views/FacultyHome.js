@@ -74,48 +74,48 @@ export function FacultyHome(route, router) {
             </div>
 
             <!-- LIVE STATS OF THE LOGGED-IN FACULTY (INTERACTIVE CARDS) -->
-            <div class="faculty-stats" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1.25rem; margin-bottom: 2.25rem;">
+            <div class="faculty-stats fin-kpi-strip" style="margin-bottom: 2.25rem;">
                 
-                <div class="faculty-card-panel faculty-kpi-card-clickable" data-route="/faculty/projects" role="button" tabindex="0" title="Click to view Assigned Projects" style="display: flex; align-items: center; gap: 1.1rem; padding: 1.4rem; background: var(--surface-card); border: 1px solid var(--border-color, var(--border-subtle)); border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.04); cursor: pointer; transition: all 0.22s ease;">
-                    <div style="width: 44px; height: 44px; border-radius: 10px; background: var(--primary-light); border: 1px solid var(--border-color); display: flex; align-items: center; justify-content: center; color: var(--primary, var(--primary)); flex-shrink: 0;">
+                <div class="fin-kpi-card blue faculty-kpi-card-clickable" data-route="/faculty/projects" role="button" tabindex="0" title="Click to view Assigned Projects" style="cursor: pointer; display: flex; align-items: center; gap: 1rem;">
+                    <div class="fin-kpi-icon-badge">
                         ${iconProjects}
                     </div>
                     <div style="flex-grow: 1;">
-                        <h3 style="margin: 0 0 2px; font-size: 1.6rem; font-weight: 700; color: var(--text-main, var(--text-primary)); line-height: 1.2;">${stats.projects_count}</h3>
-                        <p style="margin: 0; font-size: 0.84rem; color: var(--text-muted, var(--text-muted)); font-weight: 500;">Projects Assigned</p>
+                        <div class="kpi-label">Projects Assigned</div>
+                        <div class="kpi-value">${stats.projects_count}</div>
                     </div>
-                    <span style="color: var(--primary, var(--primary)); font-size: 1rem; opacity: 0.7;">→</span>
+                    <span style="color: rgba(255,255,255,0.85); font-size: 1rem;">→</span>
                 </div>
 
-                <div class="faculty-card-panel faculty-kpi-card-clickable" data-route="/faculty/students" role="button" tabindex="0" title="Click to view Students Mentored" style="display: flex; align-items: center; gap: 1.1rem; padding: 1.4rem; background: var(--surface-card); border: 1px solid var(--border-color, var(--border-subtle)); border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.04); cursor: pointer; transition: all 0.22s ease;">
-                    <div style="width: 44px; height: 44px; border-radius: 10px; background: var(--bg-main); border: 1px solid #bbf7d0; display: flex; align-items: center; justify-content: center; color: #166534; flex-shrink: 0;">
+                <div class="fin-kpi-card dark-green faculty-kpi-card-clickable" data-route="/faculty/students" role="button" tabindex="0" title="Click to view Students Mentored" style="cursor: pointer; display: flex; align-items: center; gap: 1rem;">
+                    <div class="fin-kpi-icon-badge">
                         ${iconStudents}
                     </div>
                     <div style="flex-grow: 1;">
-                        <h3 style="margin: 0 0 2px; font-size: 1.6rem; font-weight: 700; color: var(--text-main, var(--text-primary)); line-height: 1.2;">${stats.students_count}</h3>
-                        <p style="margin: 0; font-size: 0.84rem; color: var(--text-muted, var(--text-muted)); font-weight: 500;">Students Mentored</p>
+                        <div class="kpi-label">Students Mentored</div>
+                        <div class="kpi-value">${stats.students_count}</div>
                     </div>
-                    <span style="color: var(--primary, var(--primary)); font-size: 1rem; opacity: 0.7;">→</span>
+                    <span style="color: rgba(255,255,255,0.85); font-size: 1rem;">→</span>
                 </div>
 
-                <div class="faculty-card-panel faculty-kpi-card-clickable" data-route="/faculty/meetings" role="button" tabindex="0" title="Click to view Meetings" style="display: flex; align-items: center; gap: 1.1rem; padding: 1.4rem; background: var(--surface-card); border: 1px solid var(--border-color, var(--border-subtle)); border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.04); cursor: pointer; transition: all 0.22s ease;">
-                    <div style="width: 44px; height: 44px; border-radius: 10px; background: #eff6ff; border: 1px solid #bfdbfe; display: flex; align-items: center; justify-content: center; color: #1d4ed8; flex-shrink: 0;">
+                <div class="fin-kpi-card indigo faculty-kpi-card-clickable" data-route="/faculty/meetings" role="button" tabindex="0" title="Click to view Meetings" style="cursor: pointer; display: flex; align-items: center; gap: 1rem;">
+                    <div class="fin-kpi-icon-badge">
                         ${iconCalendar}
                     </div>
                     <div style="flex-grow: 1;">
-                        <h3 style="margin: 0 0 2px; font-size: 1.6rem; font-weight: 700; color: var(--text-main, var(--text-primary)); line-height: 1.2;">${stats.meetings_today_count}</h3>
-                        <p style="margin: 0; font-size: 0.84rem; color: var(--text-muted, var(--text-muted)); font-weight: 500;">Meetings Today</p>
+                        <div class="kpi-label">Meetings Today</div>
+                        <div class="kpi-value">${stats.meetings_today_count}</div>
                     </div>
-                    <span style="color: var(--primary, var(--primary)); font-size: 1rem; opacity: 0.7;">→</span>
+                    <span style="color: rgba(255,255,255,0.85); font-size: 1rem;">→</span>
                 </div>
 
-                <div class="faculty-card-panel" style="display: flex; align-items: center; gap: 1.1rem; padding: 1.4rem; background: var(--surface-card); border: 1px solid var(--border-color, var(--border-subtle)); border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.04);">
-                    <div style="width: 44px; height: 44px; border-radius: 10px; background: var(--bg-canvas-light); border: 1px solid #cbd5e1; display: flex; align-items: center; justify-content: center; color: #334155; flex-shrink: 0;">
+                <div class="fin-kpi-card teal" style="display: flex; align-items: center; gap: 1rem;">
+                    <div class="fin-kpi-icon-badge">
                         ${iconGit}
                     </div>
                     <div style="flex-grow: 1;">
-                        <h3 style="margin: 0 0 2px; font-size: 1.6rem; font-weight: 700; color: var(--text-main, var(--text-primary)); line-height: 1.2;">${stats.github_repos_count}</h3>
-                        <p style="margin: 0; font-size: 0.84rem; color: var(--text-muted, var(--text-muted)); font-weight: 500;">Linked Repositories</p>
+                        <div class="kpi-label">Linked Repositories</div>
+                        <div class="kpi-value">${stats.github_repos_count}</div>
                     </div>
                 </div>
 

@@ -15,10 +15,21 @@ class VanillaRouter {
     this.guards = [];
     this.currentRoute = null;
     this.container = null;
+    this.historyStack = [];
+    this.historyIndex = -1;
+    this._isHistoryTraversal = false;
 
     // Listen to browser navigation (back/forward)
     window.addEventListener('popstate', () => {
-      this.handleRoute(window.location.pathname + window.location.search);
+      const target = window.location.pathname + window.location.search;
+      if (this.historyIndex > 0 && this.historyStack[this.historyIndex - 1] === target) {
+        this.historyIndex--;
+        this._isHistoryTraversal = true;
+      } else if (this.historyIndex < this.historyStack.length - 1 && this.historyStack[this.historyIndex + 1] === target) {
+        this.historyIndex++;
+        this._isHistoryTraversal = true;
+      }
+      this.handleRoute(target);
     });
 
     // Intercept clicks on links
@@ -150,7 +161,108 @@ class VanillaRouter {
     }
 
     this.currentRoute = targetRoute;
+    if (pathname === '/login') {
+      this.historyStack = [];
+      this.historyIndex = -1;
+      this._isHistoryTraversal = false;
+    } else if (pathname !== '/') {
+      if (!this._isHistoryTraversal) {
+        const currentAtCursor = this.historyIndex >= 0 ? this.historyStack[this.historyIndex] : null;
+        if (currentAtCursor !== rawPath) {
+          this.historyStack = this.historyStack.slice(0, this.historyIndex + 1);
+          this.historyStack.push(rawPath);
+          this.historyIndex = this.historyStack.length - 1;
+        }
+      }
+      this._isHistoryTraversal = false;
+    }
     await this.renderRoute(targetRoute);
+  }
+
+  async back() {
+    const authStore = useAuthStore();
+    if (this.historyIndex > 0) {
+      this.historyIndex--;
+      const prevPath = this.historyStack[this.historyIndex];
+      this._isHistoryTraversal = true;
+      window.history.pushState({}, '', prevPath);
+      await this.handleRoute(prevPath);
+      return;
+    }
+
+    const defaultRoute = getSafeDefaultRoute(authStore);
+    const currentPath = window.location.pathname;
+    if (authStore.isAuthenticated && defaultRoute && currentPath !== defaultRoute) {
+      this._isHistoryTraversal = true;
+      this.historyStack = [defaultRoute];
+      this.historyIndex = 0;
+      await this.push(defaultRoute);
+    }
+  }
+
+  async forward() {
+    if (this.historyIndex < this.historyStack.length - 1) {
+      this.historyIndex++;
+      const nextPath = this.historyStack[this.historyIndex];
+      this._isHistoryTraversal = true;
+      window.history.pushState({}, '', nextPath);
+      await this.handleRoute(nextPath);
+    }
+  }
+
+  syncGlobalBackButton(authStore) {
+    if (!this.container) return;
+    const topbarLeft = this.container.querySelector('.topbar .topbar-left');
+    const topbarTitle = this.container.querySelector('.topbar .topbar-title');
+    if (!topbarLeft || !topbarTitle) return;
+
+    let navGroup = topbarLeft.querySelector('#global-nav-controls');
+    if (!navGroup) {
+      navGroup = document.createElement('div');
+      navGroup.id = 'global-nav-controls';
+      navGroup.className = 'global-nav-controls';
+      navGroup.innerHTML = `
+        <button type="button" id="global-back-btn" class="global-nav-btn" aria-label="Go back">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="19" y1="12" x2="5" y2="12"></line>
+            <polyline points="12 19 5 12 12 5"></polyline>
+          </svg>
+        </button>
+        <button type="button" id="global-forward-btn" class="global-nav-btn" aria-label="Go forward">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+            <polyline points="12 5 19 12 12 19"></polyline>
+          </svg>
+        </button>
+      `;
+      navGroup.querySelector('#global-back-btn').addEventListener('click', () => this.back());
+      navGroup.querySelector('#global-forward-btn').addEventListener('click', () => this.forward());
+      topbarLeft.insertBefore(navGroup, topbarTitle);
+    }
+
+    const backBtn = navGroup.querySelector('#global-back-btn');
+    const forwardBtn = navGroup.querySelector('#global-forward-btn');
+
+    const prevPath = this.historyIndex > 0 ? this.historyStack[this.historyIndex - 1] : null;
+    const nextPath = this.historyIndex >= 0 && this.historyIndex < this.historyStack.length - 1
+      ? this.historyStack[this.historyIndex + 1]
+      : null;
+
+    const defaultRoute = getSafeDefaultRoute(authStore);
+    const currentPath = window.location.pathname;
+    const canGoBack = Boolean(prevPath || (authStore?.isAuthenticated && defaultRoute && currentPath !== defaultRoute));
+    const canGoForward = Boolean(nextPath);
+
+    if (backBtn) {
+      backBtn.disabled = !canGoBack;
+      backBtn.title = prevPath
+        ? 'Back'
+        : (canGoBack ? 'Back to dashboard' : 'Nothing to go back to');
+    }
+    if (forwardBtn) {
+      forwardBtn.disabled = !canGoForward;
+      forwardBtn.title = canGoForward ? 'Forward' : 'Nothing to go forward to';
+    }
   }
 
   async renderRoute(route) {
@@ -305,6 +417,8 @@ class VanillaRouter {
         }
       }
     }
+
+    this.syncGlobalBackButton(authStore);
   }
 }
 

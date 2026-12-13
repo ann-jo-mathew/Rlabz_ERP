@@ -222,6 +222,16 @@ export async function Transactions(route, router) {
 
     const resetPageAndRender = () => { currentPage = 1; renderTable(); };
     
+    const urlParams = new URLSearchParams(window.location.search);
+    const paramIe = urlParams.get('ie');
+    const paramType = urlParams.get('type');
+    const paramProject = urlParams.get('project');
+    const paramSearch = urlParams.get('search');
+    if (paramIe) container.querySelector('#filter-ie').value = paramIe;
+    if (paramType) container.querySelector('#filter-type').value = paramType;
+    if (paramProject) container.querySelector('#filter-project').value = paramProject;
+    if (paramSearch) container.querySelector('#search-input').value = paramSearch;
+
     container.querySelector('#search-input').addEventListener('input', resetPageAndRender);
     container.querySelector('#filter-type').addEventListener('change', resetPageAndRender);
     container.querySelector('#filter-project').addEventListener('change', resetPageAndRender);

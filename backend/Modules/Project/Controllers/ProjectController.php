@@ -16,18 +16,36 @@ class ProjectController extends Controller
     private function checkPermission(Request $request, $permission)
     {
         $user = $request->input('auth_user');
-        $role = $user['role'] ?? '';
+        $role = strtolower((string) ($user['role'] ?? ''));
 
-        if ($role === 'director' && in_array($permission, ['project.create', 'project.close'])) {
+        if ($role === 'director' && in_array($permission, ['project.create', 'project.close'], true)) {
             abort(403, 'Forbidden: Director has read-only access to projects');
         }
 
-        if (in_array($permission, ['project.create', 'project.close']) && in_array($role, ['developer', 'coordinator'])) {
-            return;
+        $permissionsConfigured = is_array($user) && array_key_exists('permissions_configured', $user)
+            ? (bool) $user['permissions_configured']
+            : (is_array($user) && array_key_exists('permissions', $user) && $user['permissions'] !== null);
+
+        if (!$permissionsConfigured) {
+            if (in_array($permission, ['project.create', 'project.close'], true) && in_array($role, ['developer', 'coordinator', 'admin'], true)) {
+                return;
+            }
+            if ($role === 'admin') {
+                return;
+            }
+            abort(403, 'Forbidden: Missing permission ' . $permission);
         }
 
         $permissions = $user['permissions'] ?? [];
-        if (!in_array($permission, $permissions)) {
+        if (!is_array($permissions)) {
+            abort(403, 'Forbidden: Missing permission ' . $permission);
+        }
+
+        if (in_array('system.admin', $permissions, true)) {
+            return;
+        }
+
+        if (!in_array($permission, $permissions, true)) {
             abort(403, 'Forbidden: Missing permission ' . $permission);
         }
     }
@@ -35,20 +53,36 @@ class ProjectController extends Controller
     private function getUserId(Request $request)
     {
         $user = $request->input('auth_user');
-        return $user['sub'] ?? ($user['id'] ?? null);
+        $sub = is_array($user) ? ($user['sub'] ?? null) : null;
+        return ($sub !== null && (int) $sub > 0) ? (int) $sub : null;
     }
 
     private function canAccessProject(array $user, int $projectId): bool
     {
-        $role = $user['role'] ?? '';
-        $permissions = $user['permissions'] ?? [];
+        $role = strtolower((string) ($user['role'] ?? ''));
+        $permissions = is_array($user['permissions'] ?? null) ? $user['permissions'] : [];
+        $permissionsConfigured = array_key_exists('permissions_configured', $user)
+            ? (bool) $user['permissions_configured']
+            : (array_key_exists('permissions', $user) && $user['permissions'] !== null);
 
-        if (in_array($role, ['director', 'coordinator', 'developer', 'admin'], true) || in_array('project.view_global', $permissions, true)) {
-            return true;
+        if ($permissionsConfigured) {
+            if (in_array('system.admin', $permissions, true) || in_array('project.view_global', $permissions, true)) {
+                return true;
+            }
+            if (!in_array('project.view_assigned', $permissions, true) && !in_array('view-projects', $permissions, true)) {
+                return false;
+            }
+        } else {
+            if (in_array($role, ['director', 'coordinator', 'developer', 'admin'], true)) {
+                return true;
+            }
+            if (!in_array($role, ['faculty', 'student'], true)) {
+                return false;
+            }
         }
 
-        if (!in_array('project.view_assigned', $permissions, true) && !in_array($role, ['faculty', 'student'], true)) {
-            return false;
+        if (in_array($role, ['director', 'coordinator', 'developer', 'admin'], true)) {
+            return true;
         }
 
         $userId = $user['sub'] ?? ($user['id'] ?? null);
@@ -95,31 +129,23 @@ class ProjectController extends Controller
         $role = $user['role'] ?? '';
 
         $studentDesignation = null;
-        if ($role === 'student' && $userId && Schema::hasTable('student_profiles')) {
+        if ($role === 'student' && $userId) {
             $studentDesignation = DB::table('student_profiles')
                 ->where('student_id', $userId)
                 ->value('designation');
         }
 
         // Batch main GitHub repositories
-        $mainReposByProject = collect();
-        if (Schema::hasTable('github_repositories')) {
-            $repoQuery = DB::table('github_repositories')
-                ->leftJoin('users as verifier', 'verifier.id', '=', 'github_repositories.verified_by')
-                ->whereIn('github_repositories.project_id', $projectIds);
-
-            if (Schema::hasColumn('github_repositories', 'link_type')) {
-                $repoQuery->where(function ($q) {
-                    $q->where('github_repositories.link_type', 'main')
-                      ->orWhereNull('github_repositories.link_type');
-                });
-            }
-
-            $mainReposByProject = $repoQuery
-                ->select('github_repositories.*', 'verifier.name as verified_by_name')
-                ->get()
-                ->keyBy('project_id');
-        }
+        $mainReposByProject = DB::table('github_repositories')
+            ->leftJoin('users as verifier', 'verifier.id', '=', 'github_repositories.verified_by')
+            ->whereIn('github_repositories.project_id', $projectIds)
+            ->where(function ($q) {
+                $q->where('github_repositories.link_type', 'main')
+                  ->orWhereNull('github_repositories.link_type');
+            })
+            ->select('github_repositories.*', 'verifier.name as verified_by_name')
+            ->get()
+            ->keyBy('project_id');
 
         // Batch task-linked GitHub branch info
         $taskRepoIds = $collection->flatMap(function ($p) {
@@ -129,7 +155,7 @@ class ProjectController extends Controller
         })->filter()->unique()->values()->all();
 
         $taskReposById = collect();
-        if (!empty($taskRepoIds) && Schema::hasTable('github_repositories')) {
+        if (!empty($taskRepoIds)) {
             $taskReposById = DB::table('github_repositories')
                 ->whereIn('id', $taskRepoIds)
                 ->select('id', 'branch_name', 'branch_url', 'repository_url')
@@ -139,8 +165,7 @@ class ProjectController extends Controller
 
         // Batch student work logs (for dossier effort metrics & summary)
         $workLogsByProject = [];
-        if (Schema::hasTable('student_work_logs')) {
-            $wlQuery = DB::table('student_work_logs')
+        $wlQuery = DB::table('student_work_logs')
                 ->leftJoin('tasks', 'tasks.id', '=', 'student_work_logs.task_id')
                 ->leftJoin('modules', 'modules.id', '=', 'tasks.module_id')
                 ->leftJoin('project_student', 'project_student.id', '=', 'student_work_logs.project_student_id')
@@ -195,7 +220,6 @@ class ProjectController extends Controller
                     'task_title' => $wl->task_title,
                 ];
             }
-        }
 
         foreach ($collection as $project) {
             $repo = $mainReposByProject->get($project->id);
@@ -255,23 +279,16 @@ class ProjectController extends Controller
 
     private function logAudit(Request $request, string $action, string $description): void
     {
-        if (!Schema::hasTable('audit_logs')) {
-            return;
-        }
-
         $logData = [
             'action' => $action,
             'description' => $description,
             'created_at' => now(),
         ];
 
-        $canInsert = true;
-        if (Schema::hasColumn('audit_logs', 'user_id')) {
-            $currentUserId = $this->getUserId($request);
-            $canInsert = $currentUserId && DB::table('users')->where('id', $currentUserId)->exists();
-            if ($canInsert) {
-                $logData['user_id'] = $currentUserId;
-            }
+        $currentUserId = $this->getUserId($request);
+        $canInsert = $currentUserId && DB::table('users')->where('id', $currentUserId)->exists();
+        if ($canInsert) {
+            $logData['user_id'] = $currentUserId;
         }
 
         if ($canInsert) {
@@ -285,15 +302,26 @@ class ProjectController extends Controller
 
     public function index(Request $request)
     {
-        $user = $request->input('auth_user');
-        $role = $user['role'] ?? '';
-        $permissions = $user['permissions'] ?? [];
-        
+        $user = $request->input('auth_user') ?? [];
+        $role = strtolower((string) ($user['role'] ?? ''));
+        $permissions = is_array($user['permissions'] ?? null) ? $user['permissions'] : [];
+        $permissionsConfigured = array_key_exists('permissions_configured', $user)
+            ? (bool) $user['permissions_configured']
+            : (array_key_exists('permissions', $user) && $user['permissions'] !== null);
+
         $query = Project::query();
 
-        if ($role === 'director' || $role === 'coordinator' || $role === 'developer' || $role === 'admin' || in_array('project.view_global', $permissions, true)) {
+        $hasGlobal = $permissionsConfigured
+            ? (in_array('system.admin', $permissions, true) || in_array('project.view_global', $permissions, true) || (in_array($role, ['director', 'coordinator', 'developer', 'admin'], true) && in_array('view-projects', $permissions, true)))
+            : in_array($role, ['director', 'coordinator', 'developer', 'admin'], true);
+
+        $hasAssigned = $permissionsConfigured
+            ? (in_array('project.view_assigned', $permissions, true) || in_array('view-projects', $permissions, true))
+            : in_array($role, ['faculty', 'student'], true);
+
+        if ($hasGlobal) {
             // Can see all projects
-        } elseif ($role === 'faculty' || $role === 'student' || in_array('project.view_assigned', $permissions, true)) {
+        } elseif ($hasAssigned) {
             $userId = $this->getUserId($request);
             if ($role === 'faculty') {
                 $query->whereHas('faculty', function($sub) use ($userId) {
@@ -370,61 +398,46 @@ class ProjectController extends Controller
     public function getFaculties(Request $request)
     {
         $user = $request->input('auth_user') ?? [];
-        $role = $user['role'] ?? '';
-        $permissions = $user['permissions'] ?? [];
+        $role = strtolower((string) ($user['role'] ?? ''));
+        $permissions = is_array($user['permissions'] ?? null) ? $user['permissions'] : [];
+        $permissionsConfigured = array_key_exists('permissions_configured', $user)
+            ? (bool) $user['permissions_configured']
+            : (array_key_exists('permissions', $user) && $user['permissions'] !== null);
 
-        if (
-            !in_array($role, ['director', 'developer', 'coordinator', 'admin', 'finance', 'design_head'], true) &&
-            !in_array('project.view_global', $permissions, true) &&
-            !in_array('project.assign_faculty', $permissions, true)
-        ) {
+        $allowed = $permissionsConfigured
+            ? (in_array('system.admin', $permissions, true) || in_array('project.view_global', $permissions, true) || in_array('project.assign_faculty', $permissions, true) || in_array('view-projects', $permissions, true))
+            : in_array($role, ['director', 'developer', 'coordinator', 'admin', 'finance', 'design_head'], true);
+
+        if (!$allowed) {
             return response()->json(['error' => 'Forbidden'], 403);
         }
 
-        $hasProjects = Schema::hasTable('projects');
-        $hasProfiles = Schema::hasTable('faculty_profiles');
-
-        $query = DB::table('users')->where('users.role', 'faculty');
-        if ($hasProfiles) {
-            $query->leftJoin('faculty_profiles', 'users.id', '=', 'faculty_profiles.faculty_id')
-                ->select(
-                    'users.id',
-                    'users.name',
-                    'users.email',
-                    'users.role',
-                    DB::raw('COALESCE(faculty_profiles.department, "Computer Applications") as department'),
-                    DB::raw('COALESCE(faculty_profiles.designation, "Faculty Member") as designation')
-                );
-        } else {
-            $query->select(
+        $faculties = DB::table('users')
+            ->where('users.role', 'faculty')
+            ->leftJoin('faculty_profiles', 'users.id', '=', 'faculty_profiles.faculty_id')
+            ->select(
                 'users.id',
                 'users.name',
                 'users.email',
                 'users.role',
-                DB::raw('"Computer Applications" as department'),
-                DB::raw('"Faculty Member" as designation')
-            );
-        }
-
-        $faculties = $query->get()->map(function ($f) use ($hasProjects) {
-            $activeProjects = [];
-            if ($hasProjects) {
-                $queryProj = DB::table('projects')
+                DB::raw('COALESCE(faculty_profiles.department, "Computer Applications") as department'),
+                DB::raw('COALESCE(faculty_profiles.designation, "Faculty Member") as designation')
+            )
+            ->get()
+            ->map(function ($f) {
+                $activeProjects = DB::table('projects')
                     ->where(function ($q) use ($f) {
                         if (Schema::hasColumn('projects', 'faculty_id')) {
                             $q->where('faculty_id', $f->id);
                         }
-                        if (Schema::hasTable('project_faculty')) {
-                            $q->orWhereIn('id', function ($sub) use ($f) {
-                                $sub->select('project_id')->from('project_faculty')->where('faculty_id', $f->id);
-                            });
-                        }
+                        $q->orWhereIn('id', function ($sub) use ($f) {
+                            $sub->select('project_id')->from('project_faculty')->where('faculty_id', $f->id);
+                        });
                     })
                     ->whereIn('status', ['in_progress', 'accepted', 'active'])
                     ->select('id', 'title', 'status', 'project_type')
-                    ->distinct();
-
-                $activeProjects = $queryProj->get()
+                    ->distinct()
+                    ->get()
                     ->map(fn($p) => [
                         'id' => $p->id,
                         'title' => $p->title,
@@ -432,9 +445,8 @@ class ProjectController extends Controller
                         'type' => $p->project_type ?? 'Web Application',
                     ])
                     ->toArray();
-            }
 
-            return [
+                return [
                 'id' => (string) $f->id,
                 'name' => $f->name,
                 'email' => $f->email,
@@ -455,11 +467,13 @@ class ProjectController extends Controller
     public function updateProposalStatus(Request $request, $id)
     {
         $user = $request->input('auth_user') ?? [];
-        $role = $user['role'] ?? '';
+        $role = strtolower((string) ($user['role'] ?? ''));
 
-        if ($role !== 'developer') {
+        if (!in_array($role, ['developer', 'admin'], true)) {
             return response()->json(['error' => 'Forbidden: only Developer can accept or reject a proposal'], 403);
         }
+
+        $this->checkPermission($request, 'project.create');
 
         $request->validate([
             'status' => 'required|in:accepted,rejected',
@@ -496,16 +510,14 @@ class ProjectController extends Controller
             if (Schema::hasColumn('projects', 'faculty_id')) {
                 DB::table('projects')->where('id', $id)->update(['faculty_id' => $request->faculty_id]);
             }
-            if (Schema::hasTable('project_faculty')) {
-                DB::table('project_faculty')->where('project_id', $id)->delete();
-                DB::table('project_faculty')->insert([
-                    'project_id' => $id,
-                    'faculty_id' => $request->faculty_id,
-                    'assigned_date' => now()->toDateString(),
-                    'created_at' => now(),
-                    'updated_at' => now(),
-                ]);
-            }
+            DB::table('project_faculty')->where('project_id', $id)->delete();
+            DB::table('project_faculty')->insert([
+                'project_id' => $id,
+                'faculty_id' => $request->faculty_id,
+                'assigned_date' => now()->toDateString(),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
         }
 
         $this->logAudit(
@@ -529,11 +541,13 @@ class ProjectController extends Controller
     public function startProject(Request $request, $id)
     {
         $user = $request->input('auth_user') ?? [];
-        $role = $user['role'] ?? '';
+        $role = strtolower((string) ($user['role'] ?? ''));
 
-        if (!in_array($role, ['developer', 'coordinator'], true)) {
+        if (!in_array($role, ['developer', 'coordinator', 'admin'], true)) {
             return response()->json(['error' => 'Forbidden: only Developer or Coordinator can start a project'], 403);
         }
+
+        $this->checkPermission($request, 'project.create');
 
         $project = Project::find($id);
         if (!$project) {
@@ -605,18 +619,20 @@ class ProjectController extends Controller
             $validated['priority'] = 'normal';
         }
 
-        $validated['created_by'] = $this->getUserId($request) ?? 1;
+        $userId = $this->getUserId($request);
+        if (!$userId) {
+            return response()->json(['error' => 'Unauthorized'], 401);
+        }
+        $validated['created_by'] = $userId;
 
         $project = Project::create($validated);
-        
-        if (Schema::hasTable('audit_logs')) {
-            DB::table('audit_logs')->insert([
-                'action' => 'Project Created',
-                'description' => "Project {$project->id} created.",
-                'user_id' => $this->getUserId($request) ?? 1,
-                'created_at' => now(),
-            ]);
-        }
+
+        DB::table('audit_logs')->insert([
+            'action' => 'Project Created',
+            'description' => "Project {$project->id} created.",
+            'user_id' => $userId,
+            'created_at' => now(),
+        ]);
 
         return response()->json(['status' => 'success', 'data' => $project], 201);
     }
@@ -640,30 +656,26 @@ class ProjectController extends Controller
             $project->status = 'closed';
             $project->save();
 
-            if (Schema::hasTable('project_closures')) {
-                ProjectClosure::updateOrCreate(
-                    ['project_id' => $project->id],
-                    [
-                        'closed_by' => $this->getUserId($request) ?? 1,
-                        'closure_date' => $validated['closure_date'] ?? now(),
-                        'final_status' => $validated['final_status'],
-                        'remarks' => $validated['remarks'] ?? null,
-                    ]
-                );
-            }
+            ProjectClosure::updateOrCreate(
+                ['project_id' => $project->id],
+                [
+                    'closed_by' => $this->getUserId($request) ?? 1,
+                    'closure_date' => $validated['closure_date'] ?? now(),
+                    'final_status' => $validated['final_status'],
+                    'remarks' => $validated['remarks'] ?? null,
+                ]
+            );
         } else {
             $project->status = 'completed';
             $project->save();
         }
-        
-        if (Schema::hasTable('audit_logs')) {
-            DB::table('audit_logs')->insert([
-                'action' => 'Project Closed',
-                'description' => "Project {$id} closed.",
-                'user_id' => $this->getUserId($request) ?? 1,
-                'created_at' => now(),
-            ]);
-        }
+
+        DB::table('audit_logs')->insert([
+            'action' => 'Project Closed',
+            'description' => "Project {$id} closed.",
+            'user_id' => $this->getUserId($request) ?? 1,
+            'created_at' => now(),
+        ]);
 
         return response()->json(['status' => 'success', 'data' => $project]);
     }
@@ -675,18 +687,15 @@ class ProjectController extends Controller
             return response()->json(['error' => 'Forbidden: Not assigned to this project'], 403);
         }
 
-        $repoQuery = DB::table('github_repositories')
+        $repo = DB::table('github_repositories')
             ->leftJoin('users as verifier', 'verifier.id', '=', 'github_repositories.verified_by')
-            ->where('github_repositories.project_id', $id);
-
-        if (Schema::hasColumn('github_repositories', 'link_type')) {
-            $repoQuery->where(function ($q) {
+            ->where('github_repositories.project_id', $id)
+            ->where(function ($q) {
                 $q->where('github_repositories.link_type', 'main')
                   ->orWhereNull('github_repositories.link_type');
-            });
-        }
-
-        $repo = $repoQuery->select('github_repositories.*', 'verifier.name as verified_by_name')->first();
+            })
+            ->select('github_repositories.*', 'verifier.name as verified_by_name')
+            ->first();
         if ($repo && empty($repo->verified_by_name)) {
             $repo->verified_by_name = DB::table('project_faculty')
                 ->join('users', 'users.id', '=', 'project_faculty.faculty_id')
@@ -707,33 +716,24 @@ class ProjectController extends Controller
             return response()->json(['error' => 'Forbidden: Not assigned to this project'], 403);
         }
 
-        $changes = [];
-        if (Schema::hasTable('requirement_changes')) {
-            $userFk = Schema::hasColumn('requirement_changes', 'changed_by') ? 'changed_by' : 'requested_by';
-            $titleExpr = Schema::hasColumn('client_requirements', 'title')
-                ? 'client_requirements.title as requirement_title'
-                : (Schema::hasColumn('client_requirements', 'description') ? 'client_requirements.description as requirement_title' : DB::raw("'' as requirement_title"));
+        $titleExpr = Schema::hasColumn('client_requirements', 'title')
+            ? 'client_requirements.title as requirement_title'
+            : 'client_requirements.description as requirement_title';
 
-            $query = DB::table('requirement_changes')
-                ->leftJoin('client_requirements', 'client_requirements.id', '=', 'requirement_changes.client_requirement_id')
-                ->leftJoin('users as requesters', 'requesters.id', '=', "requirement_changes.{$userFk}")
-                ->where(function ($q) use ($id) {
-                    if (Schema::hasColumn('requirement_changes', 'project_id')) {
-                        $q->where('requirement_changes.project_id', $id)
-                          ->orWhere('client_requirements.project_id', $id);
-                    } else {
-                        $q->where('client_requirements.project_id', $id);
-                    }
-                });
-
-            $changes = $query->select(
+        $changes = DB::table('requirement_changes')
+            ->leftJoin('client_requirements', 'client_requirements.id', '=', 'requirement_changes.client_requirement_id')
+            ->leftJoin('users as requesters', 'requesters.id', '=', 'requirement_changes.changed_by')
+            ->where(function ($q) use ($id) {
+                $q->where('requirement_changes.project_id', $id)
+                  ->orWhere('client_requirements.project_id', $id);
+            })
+            ->select(
                 'requirement_changes.*',
                 DB::raw($titleExpr),
                 'requesters.name as requested_by_name'
             )
             ->orderBy('requirement_changes.id', 'desc')
             ->get();
-        }
 
         return response()->json([
             'status' => 'success',
@@ -745,18 +745,31 @@ class ProjectController extends Controller
     public function storeRequirementChange(Request $request, $id)
     {
         $user = $request->input('auth_user') ?? [];
-        $role = $user['role'] ?? '';
-        $permissions = $user['permissions'] ?? [];
+        $role = strtolower((string) ($user['role'] ?? ''));
+        $permissions = is_array($user['permissions'] ?? null) ? $user['permissions'] : [];
+        $permissionsConfigured = array_key_exists('permissions_configured', $user)
+            ? (bool) $user['permissions_configured']
+            : (array_key_exists('permissions', $user) && $user['permissions'] !== null);
 
         if ($role === 'director') {
             return response()->json(['error' => 'Forbidden: Director has read-only access to client requirements'], 403);
         }
 
-        if (
-            !in_array($role, ['coordinator', 'developer', 'admin'], true) &&
-            !in_array('project.client_requirements.create', $permissions, true)
-        ) {
+        $allowed = $permissionsConfigured
+            ? (in_array('system.admin', $permissions, true) || in_array('project.client_requirements.create', $permissions, true))
+            : in_array($role, ['coordinator', 'developer', 'admin'], true);
+
+        if (!$allowed) {
             return response()->json(['error' => 'Forbidden: Missing permission project.client_requirements.create'], 403);
+        }
+
+        $project = DB::table('projects')->where('id', $id)->first();
+        if (!$project) {
+            return response()->json(['error' => 'Project not found'], 404);
+        }
+
+        if (!$this->canAccessProject($user, (int) $project->id)) {
+            return response()->json(['error' => 'Forbidden: Not assigned to this project'], 403);
         }
 
         $validated = $request->validate([
@@ -769,7 +782,7 @@ class ProjectController extends Controller
         ]);
 
         $requirement = ClientRequirement::where('id', $validated['client_requirement_id'])
-            ->where('project_id', $id)
+            ->where('project_id', $project->id)
             ->first();
 
         if (!$requirement) {
@@ -778,15 +791,32 @@ class ProjectController extends Controller
 
         $userId = $this->getUserId($request);
         if (!$userId) {
-            return response()->json(['error' => 'Unable to identify current user'], 400);
+            return response()->json(['error' => 'Unable to identify current user'], 401);
         }
 
-        $change = RequirementChange::create([
+        $now = now();
+        $attributes = [
             'client_requirement_id' => $requirement->id,
+            'previous_description' => $requirement->description,
+            'new_description' => $validated['new_description'] ?? null,
+            'change_description' => $validated['change_description'],
+            'reason' => $validated['reason'] ?? null,
+            'previous_document_path' => $requirement->document_path ?? null,
+            'new_document_path' => $validated['new_document_path'] ?? null,
+            'requested_by' => $userId,
+            'status' => 'pending',
+            'approved_by' => null,
+            'approved_at' => null,
+            'changed_on' => $validated['changed_on'] ?? $now,
             'previous_value' => json_encode($requirement),
             'updated_value' => json_encode($validated),
             'changed_by' => $userId,
-        ]);
+        ];
+        if (Schema::hasColumn('requirement_changes', 'project_id')) {
+            $attributes['project_id'] = (int) $requirement->project_id;
+        }
+
+        $change = RequirementChange::create($attributes);
 
         return response()->json([
             'status' => 'success',
@@ -805,17 +835,6 @@ class ProjectController extends Controller
         $project = DB::table('projects')->where('id', $id)->first();
         if (!$project) {
             return response()->json(['error' => 'Project not found'], 404);
-        }
-
-        if (!Schema::hasTable('student_work_logs')) {
-            return response()->json([
-                'status' => 'success',
-                'work_logs' => [],
-                'behind_schedule_modules' => [],
-                'total_hours' => 0,
-                'total_logs' => 0,
-                'hierarchical' => [],
-            ]);
         }
 
         $workLogs = DB::table('student_work_logs')
@@ -940,15 +959,35 @@ class ProjectController extends Controller
 
     public function verifyGithubRepo(Request $request, $id)
     {
-        $user = $request->input('auth_user');
-        $role = $user['role'] ?? '';
+        $user = $request->input('auth_user') ?? [];
+        $role = strtolower((string) ($user['role'] ?? ''));
+        $permissions = is_array($user['permissions'] ?? null) ? $user['permissions'] : [];
+        $permissionsConfigured = array_key_exists('permissions_configured', $user)
+            ? (bool) $user['permissions_configured']
+            : (array_key_exists('permissions', $user) && $user['permissions'] !== null);
 
-        // Allow faculty, coordinator, director, developer, and admin — never students
         if (!in_array($role, ['faculty', 'coordinator', 'director', 'developer', 'admin'], true)) {
             return response()->json(['error' => 'Forbidden: Only faculty or coordinators can verify repository.'], 403);
         }
 
+        if ($permissionsConfigured && !in_array('system.admin', $permissions, true) && !in_array('view-github', $permissions, true)) {
+            return response()->json(['error' => 'Forbidden: Missing view-github permission.'], 403);
+        }
+
         $userId = $this->getUserId($request);
+        if (!$userId) {
+            return response()->json(['error' => 'Unauthorized'], 401);
+        }
+
+        if ($role === 'faculty') {
+            $isAssigned = DB::table('project_faculty')
+                ->where('project_id', $id)
+                ->where('faculty_id', $userId)
+                ->exists();
+            if (!$isAssigned) {
+                return response()->json(['error' => 'Forbidden: You are not assigned to this project.'], 403);
+            }
+        }
 
         $repo = DB::table('github_repositories')->where('project_id', $id)->first();
         if (!$repo) {
@@ -964,14 +1003,12 @@ class ProjectController extends Controller
 
         $updatedRepo = DB::table('github_repositories')->where('project_id', $id)->first();
 
-        if (Schema::hasTable('audit_logs')) {
-            DB::table('audit_logs')->insert([
-                'action' => 'GitHub Repository Verified',
-                'description' => "GitHub repository for project {$id} was verified.",
-                'user_id' => $userId ?? 1,
-                'created_at' => now(),
-            ]);
-        }
+        DB::table('audit_logs')->insert([
+            'action' => 'GitHub Repository Verified',
+            'description' => "GitHub repository for project {$id} was verified.",
+            'user_id' => $userId,
+            'created_at' => now(),
+        ]);
 
         return response()->json([
             'status' => 'success',

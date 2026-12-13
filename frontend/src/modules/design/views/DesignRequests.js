@@ -28,7 +28,10 @@ export async function DesignRequests(route, router) {
   // Initial request brief form
   let initialForm = {
     work_type: 'poster',
+    project_relation_type: 'none',
     project_id: '',
+    external_project_name: '',
+    project_relation_notes: '',
     brand_kit_name: 'RLabZ Core Platform Brand Kit',
     title: '',
     purpose: '',
@@ -70,13 +73,13 @@ export async function DesignRequests(route, router) {
     });
   };
 
-  // Load projects and permitted brand kits
+  // Load projects and active permitted brand kits
   try {
-    const res = await fetch(`${API_BASE}/design/brand-kit`, { headers });
+    const res = await fetch(`${API_BASE}/design/brand-kit?active_only=1`, { headers });
     if (res.ok) {
       const data = await res.json();
       availableProjects = data.availableProjects || [];
-      availableBrandKits = data.brandKits || [];
+      availableBrandKits = (data.brandKits || []).filter(bk => bk.is_active !== false);
     }
   } catch (e) {
     console.error('Error fetching brand kits & projects:', e);
@@ -175,9 +178,11 @@ export async function DesignRequests(route, router) {
                 <label style="font-weight:700;">Requesting Division <span class="required" style="color: #dc2626; font-weight:800;">*</span></label>
                 <select id="intake-division" class="design-select">
                   <option value="Teaching & Academics" ${intakeForm.requesting_division === 'Teaching & Academics' ? 'selected' : ''}>Teaching &amp; Academics</option>
+                  <option value="RLabZ" ${intakeForm.requesting_division === 'RLabZ' ? 'selected' : ''}>RLabZ</option>
                   <option value="Training & Placement" ${intakeForm.requesting_division === 'Training & Placement' ? 'selected' : ''}>Training &amp; Placement</option>
-                  <option value="Design & Branding" ${intakeForm.requesting_division === 'Design & Branding' ? 'selected' : ''}>Design &amp; Branding</option>
-                  <option value="AI-Ops Division" ${intakeForm.requesting_division === 'AI-Ops Division' ? 'selected' : ''}>AI-Ops Division</option>
+                  <option value="Administration & Operations" ${intakeForm.requesting_division === 'Administration & Operations' ? 'selected' : ''}>Administration &amp; Operations</option>
+                  <option value="Student Affairs & Events" ${intakeForm.requesting_division === 'Student Affairs & Events' ? 'selected' : ''}>Student Affairs &amp; Events</option>
+                  <option value="External Client / Partner" ${intakeForm.requesting_division === 'External Client / Partner' ? 'selected' : ''}>External Client / Partner</option>
                 </select>
               </div>
             </div>
@@ -204,6 +209,52 @@ export async function DesignRequests(route, router) {
                   <option value="high" ${intakeForm.priority === 'high' ? 'selected' : ''}>High Priority (48h Turnaround)</option>
                   <option value="urgent" ${intakeForm.priority === 'urgent' ? 'selected' : ''}>Urgent Priority (Direct Lead Escalation)</option>
                 </select>
+              </div>
+            </div>
+
+            <!-- Related Project (Optional) -->
+            <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 1rem;">
+              <div class="form-grid-2" style="align-items: start;">
+                <div class="form-group" style="margin: 0;">
+                  <label style="font-weight:700;">Related Project <span style="font-weight:400; color:#64748b; font-size:0.8rem;">(Optional)</span></label>
+                  <select id="intake-project-relation" class="design-select">
+                    <option value="none" ${intakeForm.project_relation_type === 'none' ? 'selected' : ''}>Not related to a project</option>
+                    <option value="erp" ${intakeForm.project_relation_type === 'erp' ? 'selected' : ''}>Existing ERP Project</option>
+                    <option value="external" ${intakeForm.project_relation_type === 'external' ? 'selected' : ''}>External Software Project</option>
+                    <option value="general" ${intakeForm.project_relation_type === 'general' ? 'selected' : ''}>Other / General Creative Work</option>
+                  </select>
+                  <small style="color: #64748b; font-size: 0.74rem;">Link this design request to an ERP project or mark it as external / general work.</small>
+                </div>
+
+                <div id="intake-project-relation-details" style="margin: 0;">
+                  <div id="intake-erp-project-box" style="display: ${intakeForm.project_relation_type === 'erp' ? 'flex' : 'none'}; flex-direction: column; gap: 6px;">
+                    <label style="font-weight:700; font-size:0.84rem;">Select ERP Project</label>
+                    <input type="text" id="intake-erp-project-search" class="design-input" placeholder="Search ERP projects by name or client..." style="font-size:0.82rem;">
+                    <select id="intake-erp-project-id" class="design-select">
+                      <option value="">-- Optional: Select an ERP Project --</option>
+                      ${availableProjects.map(p => `
+                        <option value="${p.id}" ${String(intakeForm.project_id || '') === String(p.id) ? 'selected' : ''}>
+                          ${p.title}${p.client_name ? ` — ${p.client_name}` : ''}${p.status ? ` (${p.status.replace('_', ' ')})` : ''}
+                        </option>
+                      `).join('')}
+                    </select>
+                  </div>
+
+                  <div id="intake-external-project-box" style="display: ${intakeForm.project_relation_type === 'external' ? 'flex' : 'none'}; flex-direction: column; gap: 6px;">
+                    <label style="font-weight:700; font-size:0.84rem;">External Software Project Name <span style="font-weight:400; color:#64748b;">(Optional)</span></label>
+                    <input type="text" id="intake-external-project-name" class="design-input" placeholder="e.g. Client Mobile App v2" value="${intakeForm.external_project_name || ''}">
+                    <small style="color: #64748b; font-size: 0.73rem;">Recorded as an external reference only; no internal ERP project record is created.</small>
+                  </div>
+
+                  <div id="intake-general-project-box" style="display: ${intakeForm.project_relation_type === 'general' ? 'flex' : 'none'}; flex-direction: column; gap: 6px;">
+                    <label style="font-weight:700; font-size:0.84rem;">Creative Work Description <span style="font-weight:400; color:#64748b;">(Optional)</span></label>
+                    <input type="text" id="intake-general-project-notes" class="design-input" placeholder="e.g. Institutional event branding / annual brochure" value="${intakeForm.project_relation_notes || ''}">
+                  </div>
+
+                  <div id="intake-none-project-box" style="display: ${intakeForm.project_relation_type === 'none' ? 'block' : 'none'}; font-size: 0.8rem; color: #64748b; padding-top: 1.5rem;">
+                    Standalone creative request — no project linkage required.
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -234,12 +285,12 @@ export async function DesignRequests(route, router) {
               </div>
             </div>
 
-            <!-- Exact Text to Include in the Design (Renamed with clear instruction) -->
+            <!-- Exact Text to Include in the Design (Optional) -->
             <div class="form-group">
               <label style="font-weight:700;">
-                Exact Text to Include in the Design ${['poster', 'social_creative', 'presentation'].includes(intakeForm.work_type) ? '<span class="required" style="color: #dc2626; font-weight:800;">*</span>' : '<span style="font-weight:400; color:#64748b; font-size:0.8rem;">(Optional)</span>'}
+                Exact Text to Include in the Design <span style="font-weight:400; color:#64748b; font-size:0.8rem;">(Optional)</span>
               </label>
-              <textarea id="intake-copy" class="form-textarea" placeholder="Paste exact headline, body copy, dates, speaker names, venue, and registration links exactly as they must appear inside the deliverable...">${intakeForm.final_copy}</textarea>
+              <textarea id="intake-copy" class="form-textarea" placeholder="Enter the exact wording, names, dates, event details and other text that should appear in the design. Leave blank if the design does not require text.">${intakeForm.final_copy}</textarea>
               <small style="color: #64748b; font-size: 0.74rem;">Distinct from request title. Provide the exact wording, names, dates, event details, and other text to appear inside the deliverable so designers can copy-paste without spelling or date discrepancies.</small>
             </div>
 
@@ -442,6 +493,40 @@ export async function DesignRequests(route, router) {
       });
     }
 
+    // Step 2: Related Project conditional UI & searchable ERP project filter
+    const relationSel = container.querySelector('#intake-project-relation');
+    if (relationSel) {
+      relationSel.addEventListener('change', (e) => {
+        const val = e.target.value;
+        intakeForm.project_relation_type = val;
+        const erpBox = container.querySelector('#intake-erp-project-box');
+        const extBox = container.querySelector('#intake-external-project-box');
+        const genBox = container.querySelector('#intake-general-project-box');
+        const noneBox = container.querySelector('#intake-none-project-box');
+        if (erpBox) erpBox.style.display = val === 'erp' ? 'flex' : 'none';
+        if (extBox) extBox.style.display = val === 'external' ? 'flex' : 'none';
+        if (genBox) genBox.style.display = val === 'general' ? 'flex' : 'none';
+        if (noneBox) noneBox.style.display = val === 'none' ? 'block' : 'none';
+      });
+    }
+
+    const erpSearchInput = container.querySelector('#intake-erp-project-search');
+    const erpProjectSelect = container.querySelector('#intake-erp-project-id');
+    if (erpSearchInput && erpProjectSelect) {
+      erpSearchInput.addEventListener('input', (e) => {
+        const q = e.target.value.trim().toLowerCase();
+        const currentVal = erpProjectSelect.value || String(intakeForm.project_id || '');
+        const filtered = availableProjects.filter(p => {
+          if (!q) return true;
+          return (p.title || '').toLowerCase().includes(q)
+            || (p.client_name || '').toLowerCase().includes(q)
+            || String(p.id).includes(q);
+        });
+        erpProjectSelect.innerHTML = `<option value="">-- Optional: Select an ERP Project (${filtered.length} found) --</option>`
+          + filtered.map(p => `<option value="${p.id}" ${currentVal === String(p.id) ? 'selected' : ''}>${p.title}${p.client_name ? ` — ${p.client_name}` : ''}${p.status ? ` (${p.status.replace('_', ' ')})` : ''}</option>`).join('');
+      });
+    }
+
     // Step 2: Validation and Proceed to Step 3
     const step2Back = container.querySelector('#btn-step-2-back');
     if (step2Back) step2Back.addEventListener('click', () => { intakeStep = 1; render(); });
@@ -457,6 +542,10 @@ export async function DesignRequests(route, router) {
         const channel = container.querySelector('#intake-channel')?.value.trim();
         const reqDate = container.querySelector('#intake-required-by')?.value;
         const copy = container.querySelector('#intake-copy')?.value.trim();
+        const relationType = container.querySelector('#intake-project-relation')?.value || 'none';
+        const erpProjectId = container.querySelector('#intake-erp-project-id')?.value || '';
+        const extProjectName = container.querySelector('#intake-external-project-name')?.value.trim() || '';
+        const genProjectNotes = container.querySelector('#intake-general-project-notes')?.value.trim() || '';
 
         if (!title) {
           toast('Request title is mandatory.', 'warning');
@@ -467,15 +556,12 @@ export async function DesignRequests(route, router) {
           return;
         }
 
-        // Validate exact copy for work types that need fixed text
-        if (['poster', 'social_creative', 'presentation'].includes(intakeForm.work_type) && !copy) {
-          toast('Exact Text to Include in the Design is required for this work type.', 'warning');
-          return;
-        }
-
         intakeForm.title = title;
         intakeForm.purpose = purpose || '';
-        intakeForm.project_id = null;
+        intakeForm.project_relation_type = relationType;
+        intakeForm.project_id = (relationType === 'erp' && erpProjectId) ? parseInt(erpProjectId, 10) : null;
+        intakeForm.external_project_name = relationType === 'external' ? extProjectName : '';
+        intakeForm.project_relation_notes = relationType === 'general' ? genProjectNotes : '';
         intakeForm.brand_kit_name = brandKit || 'RLabZ Core Platform Brand Kit';
         intakeForm.requesting_division = division;
         intakeForm.priority = container.querySelector('#intake-priority')?.value || 'normal';

@@ -64,20 +64,16 @@ class ProfilePhotoController extends Controller
 
         $photoUrl = $request->input('photo_url') ?? $request->input('url');
         $hasFile = $request->hasFile('photo');
+        $hasUrl = !$hasFile && is_string($photoUrl) && trim($photoUrl) !== '';
 
-        if (!$hasFile && (empty($photoUrl) || !is_string($photoUrl))) {
-            return response()->json([
-                'error' => 'Please choose an image file to upload or enter an image link URL.',
-            ], 422);
-        }
-
-        if ($hasFile) {
+        if (!$hasUrl) {
             // mimes is checked against the file's detected content type, not just
             // its extension. SVG is deliberately not allowed (it can carry script).
             $request->validate([
                 'photo' => 'required|file|mimes:jpg,jpeg,png,webp|max:2048',
             ], [
                 'photo.required' => 'Please choose an image to upload.',
+                'photo.file' => 'Please choose a valid image file to upload.',
                 'photo.uploaded' => 'The image could not be uploaded. It may be larger than 2 MB.',
                 'photo.mimes' => 'The photo must be a JPG, PNG or WebP image.',
                 'photo.max' => 'The photo must not be larger than 2 MB.',

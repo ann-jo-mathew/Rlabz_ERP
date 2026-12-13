@@ -24,6 +24,16 @@ export async function StudentChat(route, router) {
   let isSending = false;
   let pollInterval = null;
 
+  function escapeHtml(value) {
+    if (value === null || value === undefined) return '';
+    return String(value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
   function formatFileSize(bytes) {
     if (!bytes || isNaN(bytes)) return '';
     if (bytes >= 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
@@ -132,19 +142,17 @@ export async function StudentChat(route, router) {
         <div class="student-comm-msg-wrap ${isStudent ? 'sent' : 'received'}">
           <div class="student-comm-bubble">
             ${m.text ? `
-              <div style="white-space: pre-wrap; word-break: break-word; ${hasAttachment ? 'margin-bottom: 8px;' : ''}">
-                ${m.text}
-              </div>
+              <div style="white-space: pre-wrap; word-break: break-word; ${hasAttachment ? 'margin-bottom: 8px;' : ''}">${escapeHtml(m.text)}</div>
             ` : ''}
             ${hasAttachment ? `
-              <div class="student-comm-file-card" data-filename="${m.attachment.name || 'file'}" data-fileurl="${m.attachment.url || m.attachment.dataUrl || ''}" title="Click to download ${m.attachment.name || 'attachment'}">
+              <div class="student-comm-file-card" data-filename="${escapeHtml(m.attachment.name || 'file')}" data-fileurl="${escapeHtml(m.attachment.url || m.attachment.dataUrl || '')}" title="Click to download ${escapeHtml(m.attachment.name || 'attachment')}">
                 <div class="student-comm-file-icon">
                   ${(m.attachment.name || '').toLowerCase().endsWith('.pdf') ? '📄' :
                     (m.attachment.name || '').toLowerCase().endsWith('.csv') || (m.attachment.name || '').toLowerCase().endsWith('.xlsx') ? '📊' :
                     (m.attachment.type || '').startsWith('image/') ? '🖼️' : '📎'}
                 </div>
                 <div class="student-comm-file-details">
-                  <div class="student-comm-file-name">${m.attachment.name || 'Attached File'}</div>
+                  <div class="student-comm-file-name">${escapeHtml(m.attachment.name || 'Attached File')}</div>
                   <div class="student-comm-file-size">${formatFileSize(m.attachment.size) || 'Ready to download'}</div>
                 </div>
                 <button type="button" class="student-comm-file-download-btn" title="Download">
@@ -154,9 +162,9 @@ export async function StudentChat(route, router) {
             ` : ''}
           </div>
           <div class="student-comm-meta">
-            <span style="font-weight: 700; color: ${isStudent ? '#00796B' : '#334155'};">${senderDisplay}</span>
+            <span style="font-weight: 700; color: ${isStudent ? '#00796B' : '#334155'};">${escapeHtml(senderDisplay)}</span>
             <span>•</span>
-            <span>${timeStr}</span>
+            <span>${escapeHtml(timeStr)}</span>
           </div>
         </div>
       `;
@@ -190,6 +198,8 @@ export async function StudentChat(route, router) {
         if (fileUrl) {
           if (fileUrl.startsWith('/storage')) {
             fileUrl = `${STORAGE_BASE}${fileUrl.replace(/^\/storage/, '')}`;
+          } else if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/storage\//.test(fileUrl)) {
+            fileUrl = `${STORAGE_BASE}${fileUrl.replace(/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/storage/, '')}`;
           }
           const a = document.createElement('a');
           a.href = fileUrl;
@@ -422,8 +432,8 @@ export async function StudentChat(route, router) {
                   type="text" 
                   id="chat-input" 
                   class="student-comm-input" 
-                  placeholder="${chatMode === 'individual' ? `Type a direct message to ${currentProject.faculty || 'Supervisor'}...` : 'Type a message to project team & faculty...'}" 
-                  value="${draftMessage}" 
+                  placeholder="${escapeHtml(chatMode === 'individual' ? `Type a direct message to ${currentProject.faculty || 'Supervisor'}...` : 'Type a message to project team & faculty...')}"
+                  value="${escapeHtml(draftMessage)}"
                   autocomplete="off"
                 >
                 <button type="submit" id="btn-send-message" class="student-comm-send-btn" ${isSending ? 'disabled' : ''}>
@@ -586,10 +596,17 @@ export async function StudentChat(route, router) {
       });
     });
 
+    // Keep draft message synced across re-renders (e.g. when attaching/removing files)
+    const chatInputEl = container.querySelector('#chat-input');
+    chatInputEl?.addEventListener('input', (e) => {
+      draftMessage = e.target.value;
+    });
+
     // Chat form submit
     const chatForm = container.querySelector('#chat-form');
     chatForm?.addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (isSending) return;
       const input = container.querySelector('#chat-input');
       const text = input ? input.value.trim() : '';
 
@@ -605,6 +622,7 @@ export async function StudentChat(route, router) {
 
       isSending = true;
       const sendBtn = container.querySelector('#btn-send-message');
+      const defaultSendHtml = '<span>Send</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>';
       if (sendBtn) {
         sendBtn.disabled = true;
         sendBtn.innerHTML = '<span>Sending...</span>';
@@ -628,7 +646,10 @@ export async function StudentChat(route, router) {
         showStudentError('Message Failed', 'Could not send message. Please try again.');
       } finally {
         isSending = false;
-        if (sendBtn) sendBtn.disabled = false;
+        if (sendBtn) {
+          sendBtn.disabled = false;
+          sendBtn.innerHTML = defaultSendHtml;
+        }
       }
     });
   }

@@ -203,7 +203,6 @@ export async function StudentReports(route, router) {
               const statusClass = status === 'approved' ? 'student-badge-success' : status === 'rejected' ? 'student-badge-danger' : 'student-badge-warning';
               const hasAttachment = Boolean(r.reportFile);
               const downloadLink = r.downloadUrl || (r.reportFile ? `${STORAGE_BASE}/${r.reportFile}` : null);
-              const authDownloadUrl = downloadLink ? (downloadLink.includes('?') ? `${downloadLink}&token=${token}` : `${downloadLink}?token=${token}`) : '#';
 
               return `
                 <div class="student-rep-week-item">
@@ -225,11 +224,11 @@ export async function StudentReports(route, router) {
                         ${parsedTasks.length} ${parsedTasks.length === 1 ? 'Task' : 'Tasks'}
                       </span>
                       <span class="student-badge ${statusClass}" style="font-size: 0.74rem;">${r.status || 'Pending'}</span>
-                      ${hasAttachment ? `
-                        <a href="${authDownloadUrl}" target="_blank" download="${r.fileName || 'Weekly_Report'}" class="student-btn student-btn-outline student-btn-sm" style="font-size: 0.72rem; padding: 3px 8px; text-decoration: none;" onclick="event.stopPropagation();">
+                      ${hasAttachment && downloadLink ? `
+                        <button type="button" data-download-url="${downloadLink}" data-download-name="${r.fileName || 'Weekly_Report'}" class="student-btn student-btn-outline student-btn-sm btn-download-report-doc" style="font-size: 0.72rem; padding: 3px 8px; cursor: pointer;">
                           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                           <span>Doc</span>
-                        </a>
+                        </button>
                       ` : ''}
                     </div>
                   </div>
@@ -720,6 +719,55 @@ export async function StudentReports(route, router) {
             expandedWeekIds.add(reportId);
           }
           render();
+        });
+      });
+
+      container.querySelectorAll('.btn-download-report-doc').forEach(btn => {
+        btn.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          const url = btn.getAttribute('data-download-url');
+          const fallbackName = btn.getAttribute('data-download-name') || 'Weekly_Report';
+          if (!url) return;
+          const originalHtml = btn.innerHTML;
+          btn.disabled = true;
+          try {
+            const res = await fetch(url, {
+              method: 'GET',
+              headers: token ? { 'Authorization': `Bearer ${token}` } : {}
+            });
+            if (!res.ok) {
+              const errData = await res.json().catch(() => ({}));
+              throw new Error(errData.error || 'Failed to download report file.');
+            }
+            const blob = await res.blob();
+            let filename = fallbackName;
+            const disp = res.headers.get('Content-Disposition');
+            const match = disp && disp.match(/filename\*?=(?:UTF-8'')?["']?([^"';]+)["']?/i);
+            if (match && match[1]) {
+              filename = decodeURIComponent(match[1]);
+            }
+            const objUrl = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.style.display = 'none';
+            a.href = objUrl;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            setTimeout(() => {
+              window.URL.revokeObjectURL(objUrl);
+              a.remove();
+            }, 1000);
+          } catch (err) {
+            StudentSwal.fire({
+              icon: 'error',
+              title: 'Download Failed',
+              text: err.message || 'Could not download report file.',
+              confirmButtonColor: '#00796B'
+            });
+          } finally {
+            btn.disabled = false;
+            btn.innerHTML = originalHtml;
+          }
         });
       });
     }

@@ -1176,16 +1176,11 @@ export function DirectorHome(route, router) {
             </div>
 
             <label style="font-weight:600; font-size:0.875rem; margin-top:0.5rem; display:block;">Director Remarks:</label>
-            <textarea id="modal-review-notes" rows="2" placeholder="${isDirector ? 'Read-only mode' : 'Optional review remarks and acceptance instructions...'}" ${isDirector ? 'disabled' : ''} style="padding:0.5rem; border-radius:6px; border:1px solid #d1d5db; font-family:inherit; ${isDirector ? 'background:#f3f4f6; cursor:not-allowed;' : ''}"></textarea>
+            <textarea id="modal-review-notes" rows="2" placeholder="Read-only mode" disabled style="padding:0.5rem; border-radius:6px; border:1px solid #d1d5db; font-family:inherit; background:#f3f4f6; cursor:not-allowed;"></textarea>
           </div>
           <div class="director-modal-footer">
-            ${isDirector ? `
-              <span style="font-size: 0.85rem; color: #6b7280; margin-right: auto;">Read-only view</span>
-              <button class="btn-director btn-director-outline btn-close-modal">Close</button>
-            ` : `
-              <button class="btn-director btn-director-danger btn-reject-prop">Reject Proposal</button>
-              <button class="btn-director btn-director-success btn-accept-prop">Accept & Assign</button>
-            `}
+            <span style="font-size: 0.85rem; color: #6b7280; margin-right: auto;">Read-only view</span>
+            <button class="btn-director btn-director-outline btn-close-modal">Close</button>
           </div>
         </div>
       </div>
@@ -1202,21 +1197,6 @@ export function DirectorHome(route, router) {
         const faculty = faculties.find(f => String(f.id) === String(facId));
         if (faculty) showFacultyProjectsPopup(modalHost, faculty);
       });
-    });
-
-    modalHost.querySelector('.btn-accept-prop')?.addEventListener('click', async () => {
-      const selectedRadio = modalHost.querySelector('input[name="proposal_home_faculty_choice"]:checked');
-      const facId = selectedRadio ? selectedRadio.value : (faculties[0] ? faculties[0].id : null);
-      const notes = modalHost.querySelector('#modal-review-notes').value;
-      await DirectorService.updateProposalStatusAsync(proposal.id, 'accepted', notes, facId);
-      modalHost.innerHTML = '';
-      await render();
-    });
-    modalHost.querySelector('.btn-reject-prop')?.addEventListener('click', async () => {
-      const notes = modalHost.querySelector('#modal-review-notes').value;
-      await DirectorService.updateProposalStatusAsync(proposal.id, 'rejected', notes);
-      modalHost.innerHTML = '';
-      await render();
     });
   }
 

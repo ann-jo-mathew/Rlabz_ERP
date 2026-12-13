@@ -115,6 +115,8 @@ class ProfilePhotoTest extends TestCase
         }
         $this->withHeaders($auth)->post('/api/auth/profile-photo', [], ['Accept' => 'application/json'])
             ->assertStatus(422)->assertJsonValidationErrors('photo');
+        $this->withHeaders($auth)->post('/api/auth/profile-photo', ['photo' => 'not-a-file'], ['Accept' => 'application/json'])
+            ->assertStatus(422)->assertJsonValidationErrors('photo');
 
         $this->assertNull(DB::table('users')->where('id', $id)->value('profile_photo_path'));
         $this->assertEmpty(Storage::disk('public')->allFiles('profile_photos'));

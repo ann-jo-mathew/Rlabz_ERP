@@ -1,6 +1,6 @@
 import { API_BASE } from '@/core/config/api.js';
 import { updateDesignSidebar } from '../layouts/DesignLayout.js';
-import { openTicketStudioModal, getStatusBadge, getPriorityBadge } from '../utils/ticketModal.js';
+import { openTicketStudioModal, getStatusBadge, getPriorityBadge, renderProjectBadge } from '../utils/ticketModal.js';
 import { renderPagination, setupPaginationListeners } from '../utils/pagination.js';
 import Swal from 'sweetalert2';
 import '../design.css';
@@ -151,7 +151,7 @@ export async function DesignScheduling(route, router) {
                       ${t.requesting_division} · Req: ${new Date(t.required_by).toLocaleDateString()}
                     </div>
                     <div style="display: flex; gap: 4px; flex-wrap: wrap;">
-                      ${t.project_title ? `<span class="asset-project-badge">📁 ${t.project_title}</span>` : ''}
+                      ${renderProjectBadge(t, { compact: true })}
                       ${t.brand_kit_name ? `<span class="asset-brand-badge">🎨 ${t.brand_kit_name}</span>` : ''}
                     </div>
                   </div>
@@ -187,7 +187,7 @@ export async function DesignScheduling(route, router) {
               const pct = Math.min((committed / maxHours) * 100, 100);
               const isOverloaded = committed >= maxHours;
               return `
-                <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 1.25rem;">
+                <div class="design-clickable-card btn-designer-tickets" data-route="/design/tickets?assigned=${m.user_id}" style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 1.25rem; cursor: pointer;" title="View designs allocated to ${m.name}">
                   <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
                     <strong style="color: #0f172a; font-size: 1rem;">${m.name}</strong>
                     <span class="fin-badge ${isOverloaded ? 'danger' : 'success'}">${isOverloaded ? 'Fully Booked' : 'Available'}</span>
@@ -394,6 +394,19 @@ export async function DesignScheduling(route, router) {
       render();
     });
 
+    // Open Designer's allocated designs when clicking workload card
+    container.querySelectorAll('.btn-designer-tickets').forEach(card => {
+      card.addEventListener('click', () => {
+        const target = card.dataset.route;
+        if (!target) return;
+        if (router && typeof router.push === 'function') {
+          router.push(target);
+        } else {
+          window.location.href = target;
+        }
+      });
+    });
+
     // Open Studio on ticket view
     container.querySelectorAll('.btn-view-ticket').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -449,7 +462,7 @@ export async function DesignScheduling(route, router) {
 
               <div>
                 <label style="font-size:0.8rem; font-weight:700; color: #334155; display: block; margin-bottom: 4px;">3. Estimated Effort (Hours for capacity planning)</label>
-                <input type="number" id="swal-effort" class="swal2-input" value="${estHours}" min="1" max="100" style="margin:0; width:100%; box-sizing: border-box; font-size: 0.88rem;">
+                <input type="number" id="swal-effort" class="swal2-input" value="${estHours}" min="0.5" max="100" step="0.5" style="margin:0; width:100%; box-sizing: border-box; font-size: 0.88rem;">
               </div>
             </div>
           `,

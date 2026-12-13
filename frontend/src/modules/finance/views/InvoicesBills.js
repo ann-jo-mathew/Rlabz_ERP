@@ -307,13 +307,20 @@ export async function InvoicesBills(route, router) {
     let projects = [];
     let currentPage = 1;
     const itemsPerPage = 10;
+    const urlParams = new URLSearchParams(window.location.search);
+    let statusFilter = (urlParams.get('status') || 'all').toLowerCase();
 
     const renderTable = () => {
-      const totalPages = Math.ceil(invoices.length / itemsPerPage);
+      const filteredInvoices = invoices.filter(inv => {
+        if (statusFilter === 'pending') return inv.status !== 'Paid';
+        if (statusFilter === 'paid') return inv.status === 'Paid';
+        return true;
+      });
+      const totalPages = Math.ceil(filteredInvoices.length / itemsPerPage);
       if (currentPage > totalPages && totalPages > 0) currentPage = totalPages;
 
       const start = (currentPage - 1) * itemsPerPage;
-      const paginated = invoices.slice(start, start + itemsPerPage);
+      const paginated = filteredInvoices.slice(start, start + itemsPerPage);
 
       container.innerHTML = `
         <div class="fin-page-header">
@@ -327,8 +334,15 @@ export async function InvoicesBills(route, router) {
         </div>
 
         <div class="fin-panel">
-          <div class="fin-panel-header">
-            <div class="fin-panel-title">Invoices Ledger</div>
+          <div class="fin-panel-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem;">
+            <div class="fin-panel-title">Invoices Ledger ${statusFilter !== 'all' ? `<span class="fin-badge ${statusFilter === 'pending' ? 'warning' : 'success'}" style="margin-left:8px;">${statusFilter === 'pending' ? 'Pending Client Payment' : 'Paid'}</span>` : ''}</div>
+            <div class="fin-filters" style="display:flex; gap:0.5rem; align-items:center;">
+              <select class="fin-input" id="invoices-status-filter" style="width:190px; padding:0.35rem 0.65rem; height:auto;">
+                <option value="all" ${statusFilter === 'all' ? 'selected' : ''}>All Invoices</option>
+                <option value="pending" ${statusFilter === 'pending' ? 'selected' : ''}>Pending / Unpaid</option>
+                <option value="paid" ${statusFilter === 'paid' ? 'selected' : ''}>Paid</option>
+              </select>
+            </div>
           </div>
           <div class="fin-table-wrap">
             <table class="fin-table">
@@ -371,7 +385,7 @@ export async function InvoicesBills(route, router) {
                     </td>
                   </tr>
                 `}).join('')}
-                ${invoices.length === 0 ? '<tr><td colspan="11" style="text-align:center;color:var(--text-muted);padding:2rem">No invoices found</td></tr>' : ''}
+                ${filteredInvoices.length === 0 ? '<tr><td colspan="11" style="text-align:center;color:var(--text-muted);padding:2rem">No invoices found</td></tr>' : ''}
               </tbody>
             </table>
           </div>
@@ -381,7 +395,7 @@ export async function InvoicesBills(route, router) {
       bindEvents();
 
       const paginationContainer = container.querySelector('#pagination-container');
-      paginationContainer.innerHTML = renderPagination(invoices.length, currentPage, itemsPerPage);
+      paginationContainer.innerHTML = renderPagination(filteredInvoices.length, currentPage, itemsPerPage);
       setupPaginationListeners(paginationContainer, (page) => {
         currentPage = page;
         renderTable();
@@ -409,6 +423,15 @@ export async function InvoicesBills(route, router) {
     };
 
     const bindEvents = () => {
+      const statusSelect = container.querySelector('#invoices-status-filter');
+      if (statusSelect) {
+        statusSelect.addEventListener('change', (e) => {
+          statusFilter = e.target.value;
+          currentPage = 1;
+          renderTable();
+        });
+      }
+
       // Create Invoice Modal
       const createBtn = container.querySelector('#create-invoice-btn');
       if (createBtn) {

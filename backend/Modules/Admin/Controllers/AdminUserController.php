@@ -140,9 +140,9 @@ class AdminUserController extends Controller
     ];
 
     /**
-     * Verify caller has administrative privileges.
+     * Determine whether caller has full System Administrator privileges.
      */
-    protected function checkAdmin(Request $request): int
+    protected function isSystemAdmin(Request $request): bool
     {
         $authUser = $request->auth_user ?? null;
         if (!$authUser) {
@@ -154,11 +154,39 @@ class AdminUserController extends Controller
         if (!is_array($permissions)) {
             $permissions = [];
         }
+        $permissionsConfigured = (bool) ($authUser['permissions_configured'] ?? false);
 
-        $hasAccess = ($role === 'admin')
-            || in_array('system.admin', $permissions, true)
-            || in_array('admin.manage_users', $permissions, true)
-            || in_array('admin.manage_permissions', $permissions, true);
+        return in_array('system.admin', $permissions, true)
+            || (!$permissionsConfigured && $role === 'admin');
+    }
+
+    /**
+     * Verify caller has administrative privileges for the requested capability.
+     *
+     * @param string|null $requiredPermission 'admin.manage_users', 'admin.manage_permissions', or null (either)
+     */
+    protected function checkAdmin(Request $request, ?string $requiredPermission = null): int
+    {
+        $authUser = $request->auth_user ?? null;
+        if (!$authUser) {
+            abort(401, 'Unauthorized');
+        }
+
+        $permissions = $authUser['permissions'] ?? [];
+        if (!is_array($permissions)) {
+            $permissions = [];
+        }
+
+        if ($this->isSystemAdmin($request)) {
+            return (int) ($authUser['sub'] ?? ($authUser['id'] ?? 0));
+        }
+
+        if ($requiredPermission !== null) {
+            $hasAccess = in_array($requiredPermission, $permissions, true);
+        } else {
+            $hasAccess = in_array('admin.manage_users', $permissions, true)
+                || in_array('admin.manage_permissions', $permissions, true);
+        }
 
         if (!$hasAccess) {
             abort(403, 'Forbidden: Administrative privileges required.');
@@ -168,14 +196,44 @@ class AdminUserController extends Controller
     }
 
     /**
+     * Execute an admin mutation inside a transaction and handle deadlocks safely.
+     */
+    protected function runAdminMutationTransaction(callable $callback)
+    {
+        try {
+            return DB::transaction($callback);
+        } catch (\Illuminate\Database\QueryException $e) {
+            $sqlState = $e->errorInfo[0] ?? $e->getCode();
+            $driverCode = (int) ($e->errorInfo[1] ?? 0);
+            if ($sqlState === '40001' || $driverCode === 1213) {
+                return response()->json([
+                    'error' => 'Conflict: Concurrent modification detected. Please retry.',
+                ], 409);
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Lock target user and all active admin rows in deterministic ID order.
+     */
+    protected function lockTargetAndActiveAdmins(int $targetId)
+    {
+        return DB::table('users')
+            ->where('id', $targetId)
+            ->orWhere(function ($q) {
+                $q->where('role', 'admin')->where('status', 'active');
+            })
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get();
+    }
+
+    /**
      * Log an action in audit_logs.
      */
     protected function audit(int $actorId, string $action, string $description): void
     {
-        if (!Schema::hasTable('audit_logs')) {
-            return;
-        }
-
         try {
             DB::table('audit_logs')->insert([
                 'user_id' => $actorId,
@@ -197,12 +255,8 @@ class AdminUserController extends Controller
         $this->checkAdmin($request);
 
         $totalUsers = DB::table('users')->count();
-        $activeUsers = Schema::hasColumn('users', 'status')
-            ? DB::table('users')->where('status', 'active')->count()
-            : $totalUsers;
-        $suspendedUsers = Schema::hasColumn('users', 'status')
-            ? DB::table('users')->where('status', 'suspended')->count()
-            : 0;
+        $activeUsers = DB::table('users')->where('status', 'active')->count();
+        $suspendedUsers = DB::table('users')->where('status', 'suspended')->count();
 
         $roleCounts = DB::table('users')
             ->select('role', DB::raw('count(*) as count'))
@@ -210,15 +264,12 @@ class AdminUserController extends Controller
             ->pluck('count', 'role')
             ->toArray();
 
-        $recentAudits = [];
-        if (Schema::hasTable('audit_logs')) {
-            $recentAudits = DB::table('audit_logs')
-                ->leftJoin('users', 'audit_logs.user_id', '=', 'users.id')
-                ->select('audit_logs.id', 'audit_logs.action', 'audit_logs.description', 'audit_logs.created_at', 'users.name as actor_name', 'users.email as actor_email')
-                ->orderBy('audit_logs.created_at', 'desc')
-                ->limit(6)
-                ->get();
-        }
+        $recentAudits = DB::table('audit_logs')
+            ->leftJoin('users', 'audit_logs.user_id', '=', 'users.id')
+            ->select('audit_logs.id', 'audit_logs.action', 'audit_logs.description', 'audit_logs.created_at', 'users.name as actor_name', 'users.email as actor_email')
+            ->orderBy('audit_logs.created_at', 'desc')
+            ->limit(6)
+            ->get();
 
         return response()->json([
             'status' => 'success',
@@ -238,7 +289,7 @@ class AdminUserController extends Controller
      */
     public function permissionsCatalog(Request $request)
     {
-        $this->checkAdmin($request);
+        $this->checkAdmin($request, 'admin.manage_permissions');
 
         return response()->json([
             'status' => 'success',
@@ -274,9 +325,7 @@ class AdminUserController extends Controller
 
         // Filter by status (active/suspended)
         if ($status = $request->input('status')) {
-            if (Schema::hasColumn('users', 'status')) {
-                $query->where('status', $status);
-            }
+            $query->where('status', $status);
         }
 
         // Filter by department
@@ -354,23 +403,20 @@ class AdminUserController extends Controller
 
         // Retrieve role-specific profiles
         $profile = null;
-        if ($user->role === 'student' && Schema::hasTable('student_profiles')) {
+        if ($user->role === 'student') {
             $profile = DB::table('student_profiles')->where('student_id', $id)->first();
-        } elseif ($user->role === 'faculty' && Schema::hasTable('faculty_profiles')) {
+        } elseif ($user->role === 'faculty') {
             $profile = DB::table('faculty_profiles')->where('faculty_id', $id)->first();
-        } elseif (($user->role === 'design_head' || $user->role === 'student') && Schema::hasTable('design_user_profiles')) {
+        } elseif ($user->role === 'design_head') {
             $profile = DB::table('design_user_profiles')->where('user_id', $id)->first();
         }
 
         // Retrieve user recent audits
-        $userAudits = [];
-        if (Schema::hasTable('audit_logs')) {
-            $userAudits = DB::table('audit_logs')
-                ->where('user_id', $id)
-                ->orderBy('created_at', 'desc')
-                ->limit(10)
-                ->get();
-        }
+        $userAudits = DB::table('audit_logs')
+            ->where('user_id', $id)
+            ->orderBy('created_at', 'desc')
+            ->limit(10)
+            ->get();
 
         return response()->json([
             'status' => 'success',
@@ -387,7 +433,9 @@ class AdminUserController extends Controller
      */
     public function store(Request $request)
     {
-        $actorId = $this->checkAdmin($request);
+        $actorId = $this->checkAdmin($request, 'admin.manage_users');
+        $isSystemAdmin = $this->isSystemAdmin($request);
+        $callerPerms = is_array($request->auth_user['permissions'] ?? null) ? $request->auth_user['permissions'] : [];
 
         $validated = $request->validate([
             'name' => 'required|string|max:150',
@@ -426,6 +474,25 @@ class AdminUserController extends Controller
         $role = $validated['role'];
         $status = $validated['status'] ?? 'active';
 
+        if (!$isSystemAdmin && $role === 'admin') {
+            return response()->json([
+                'error' => 'Forbidden: Only a System Administrator can create admin accounts.',
+            ], 403);
+        }
+
+        if (isset($validated['permissions'])) {
+            if (in_array('system.admin', $validated['permissions'], true) && !$isSystemAdmin) {
+                return response()->json([
+                    'error' => 'Forbidden: Only a System Administrator can assign system.admin.',
+                ], 403);
+            }
+            if (!$isSystemAdmin && !in_array('admin.manage_permissions', $callerPerms, true)) {
+                return response()->json([
+                    'error' => 'Forbidden: Permission management privilege required to assign custom permissions.',
+                ], 403);
+            }
+        }
+
         // Compute effective permissions: if provided, validate against catalog, otherwise use role defaults
         $permissions = $validated['permissions'] ?? (self::ROLE_DEFAULTS[$role] ?? []);
         $allAllowedKeys = collect(self::PERMISSIONS_CATALOG)->flatten(1)->pluck('key')->all();
@@ -441,13 +508,10 @@ class AdminUserController extends Controller
             'location' => $validated['location'] ?? 'Kochi, India',
             'bio' => $validated['bio'] ?? null,
             'permissions' => json_encode($permissions),
+            'status' => $status,
             'created_at' => now(),
             'updated_at' => now(),
         ];
-
-        if (Schema::hasColumn('users', 'status')) {
-            $userData['status'] = $status;
-        }
 
         $userId = DB::table('users')->insertGetId($userData);
 
@@ -475,12 +539,8 @@ class AdminUserController extends Controller
      */
     public function update(Request $request, $id)
     {
-        $actorId = $this->checkAdmin($request);
-
-        $targetUser = DB::table('users')->where('id', $id)->first();
-        if (!$targetUser) {
-            return response()->json(['error' => 'User not found'], 404);
-        }
+        $actorId = $this->checkAdmin($request, 'admin.manage_users');
+        $isSystemAdmin = $this->isSystemAdmin($request);
 
         $validated = $request->validate([
             'name' => 'required|string|max:150',
@@ -515,77 +575,94 @@ class AdminUserController extends Controller
         ]);
 
         $newRole = $validated['role'];
-        $newStatus = $validated['status'] ?? ($targetUser->status ?? 'active');
-
-        // Safety Guard 1: Cannot demote or change your own administrative role
-        if ($actorId === (int)$id && $newRole !== $targetUser->role) {
-            return response()->json(['error' => 'Safety violation: You cannot alter your own system role.'], 422);
-        }
-
-        // Safety Guard 2: Cannot suspend your own account
-        if ($actorId === (int)$id && $newStatus === 'suspended') {
-            return response()->json(['error' => 'Safety violation: You cannot suspend your own administrative account.'], 422);
-        }
-
-        // Safety Guard 3: Cannot remove or suspend the last active Administrator
-        if ($targetUser->role === 'admin' && ($newRole !== 'admin' || $newStatus === 'suspended')) {
-            $otherAdmins = DB::table('users')
-                ->where('role', 'admin')
-                ->where('id', '!=', $id);
-            if (Schema::hasColumn('users', 'status')) {
-                $otherAdmins->where('status', 'active');
-            }
-            if ($otherAdmins->count() === 0) {
-                return response()->json(['error' => 'Safety violation: Cannot remove or suspend the last active Administrator in the system.'], 422);
-            }
-        }
-
-        // Track changed fields for precise audit logs
         $changedFields = [];
-        foreach (['name', 'email', 'role', 'phone', 'department', 'location', 'bio'] as $field) {
-            if (isset($validated[$field]) && $validated[$field] != $targetUser->$field) {
-                $changedFields[] = "{$field}: '{$targetUser->$field}' -> '{$validated[$field]}'";
+
+        $txResult = $this->runAdminMutationTransaction(function () use ($id, $actorId, $isSystemAdmin, $newRole, $validated, &$changedFields) {
+            $lockedRows = $this->lockTargetAndActiveAdmins((int) $id);
+            $targetUser = $lockedRows->firstWhere('id', (int) $id);
+            if (!$targetUser) {
+                return response()->json(['error' => 'User not found'], 404);
             }
-        }
-        if (Schema::hasColumn('users', 'status') && isset($validated['status']) && $validated['status'] != ($targetUser->status ?? 'active')) {
-            $changedFields[] = "status: '{$targetUser->status}' -> '{$validated['status']}'";
-        }
 
-        $updateData = [
-            'name' => $validated['name'],
-            'email' => $validated['email'],
-            'role' => $newRole,
-            'phone' => $validated['phone'] ?? null,
-            'department' => $validated['department'] ?? $targetUser->department,
-            'location' => $validated['location'] ?? 'Kochi, India',
-            'bio' => $validated['bio'] ?? null,
-            'updated_at' => now(),
-        ];
-
-        if (Schema::hasColumn('users', 'status')) {
-            $updateData['status'] = $newStatus;
-        }
-
-        // If role changed, strip disallowed role-exclusive permissions and apply new defaults if empty
-        if ($newRole !== $targetUser->role) {
-            $currentPerms = is_string($targetUser->permissions) ? (json_decode($targetUser->permissions, true) ?: []) : [];
-            $filteredPerms = $this->filterPermissionsForRole(is_array($currentPerms) ? $currentPerms : [], $newRole);
-            if (empty($filteredPerms)) {
-                $updateData['permissions'] = json_encode(self::ROLE_DEFAULTS[$newRole] ?? []);
-            } elseif ($filteredPerms !== $currentPerms) {
-                $updateData['permissions'] = json_encode($filteredPerms);
+            if (!$isSystemAdmin && $newRole === 'admin' && $targetUser->role !== 'admin') {
+                return response()->json([
+                    'error' => 'Forbidden: Only a System Administrator can promote users to admin.',
+                ], 403);
             }
+
+            $newStatus = $validated['status'] ?? ($targetUser->status ?? 'active');
+
+            // Safety Guard 1: Cannot demote or change your own administrative role
+            if ($actorId === (int)$id && $newRole !== $targetUser->role) {
+                return response()->json(['error' => 'Safety violation: You cannot alter your own system role.'], 422);
+            }
+
+            // Safety Guard 2: Cannot suspend your own account
+            if ($actorId === (int)$id && $newStatus === 'suspended') {
+                return response()->json(['error' => 'Safety violation: You cannot suspend your own administrative account.'], 422);
+            }
+
+            // Safety Guard 3: Cannot remove or suspend the last active Administrator
+            if ($targetUser->role === 'admin' && ($newRole !== 'admin' || $newStatus === 'suspended')) {
+                $otherAdmins = $lockedRows->filter(function ($row) use ($id) {
+                    return $row->role === 'admin'
+                        && ($row->status ?? 'active') === 'active'
+                        && (int) $row->id !== (int) $id;
+                })->count();
+                if ($otherAdmins === 0) {
+                    return response()->json(['error' => 'Safety violation: Cannot remove or suspend the last active Administrator in the system.'], 422);
+                }
+            }
+
+            // Track changed fields for precise audit logs
+            foreach (['name', 'email', 'role', 'phone', 'department', 'location', 'bio'] as $field) {
+                if (isset($validated[$field]) && $validated[$field] != $targetUser->$field) {
+                    $changedFields[] = "{$field}: '{$targetUser->$field}' -> '{$validated[$field]}'";
+                }
+            }
+            if (isset($validated['status']) && $validated['status'] != ($targetUser->status ?? 'active')) {
+                $changedFields[] = "status: '{$targetUser->status}' -> '{$validated['status']}'";
+            }
+
+            $updateData = [
+                'name' => $validated['name'],
+                'email' => $validated['email'],
+                'role' => $newRole,
+                'phone' => $validated['phone'] ?? null,
+                'department' => $validated['department'] ?? $targetUser->department,
+                'location' => $validated['location'] ?? 'Kochi, India',
+                'bio' => $validated['bio'] ?? null,
+                'status' => $newStatus,
+                'updated_at' => now(),
+            ];
+
+            // If role changed, strip disallowed role-exclusive permissions and apply new defaults if empty
+            if ($newRole !== $targetUser->role) {
+                $currentPerms = is_string($targetUser->permissions) ? (json_decode($targetUser->permissions, true) ?: []) : [];
+                $filteredPerms = $this->filterPermissionsForRole(is_array($currentPerms) ? $currentPerms : [], $newRole);
+                if (empty($filteredPerms)) {
+                    $updateData['permissions'] = json_encode(self::ROLE_DEFAULTS[$newRole] ?? []);
+                } elseif ($filteredPerms !== $currentPerms) {
+                    $updateData['permissions'] = json_encode($filteredPerms);
+                }
+            }
+
+            DB::table('users')->where('id', $id)->update($updateData);
+
+            // If suspended, revoke active Sanctum access tokens
+            if ($newStatus === 'suspended') {
+                DB::table('personal_access_tokens')->where('tokenable_id', $id)->delete();
+            }
+
+            // Sync role-specific profile row (never silently deletes past profiles)
+            $this->syncRoleProfile((int)$id, $newRole, $validated);
+
+            return null;
+        });
+
+        if ($txResult !== null) {
+            return $txResult;
         }
-
-        DB::table('users')->where('id', $id)->update($updateData);
-
-        // If suspended, revoke active Sanctum access tokens
-        if ($newStatus === 'suspended' && Schema::hasTable('personal_access_tokens')) {
-            DB::table('personal_access_tokens')->where('tokenable_id', $id)->delete();
-        }
-
-        // Sync role-specific profile row (never silently deletes past profiles)
-        $this->syncRoleProfile((int)$id, $newRole, $validated);
 
         // Audit log
         $desc = count($changedFields) > 0
@@ -613,7 +690,8 @@ class AdminUserController extends Controller
      */
     public function updatePermissions(Request $request, $id)
     {
-        $actorId = $this->checkAdmin($request);
+        $actorId = $this->checkAdmin($request, 'admin.manage_permissions');
+        $isSystemAdmin = $this->isSystemAdmin($request);
 
         $targetUser = DB::table('users')->where('id', $id)->first();
         if (!$targetUser) {
@@ -625,6 +703,15 @@ class AdminUserController extends Controller
         ]);
 
         $submitted = $validated['permissions'];
+
+        $existingPerms = is_string($targetUser->permissions)
+            ? (json_decode($targetUser->permissions, true) ?: [])
+            : [];
+        if (!$isSystemAdmin && (in_array('system.admin', $submitted, true) || in_array('system.admin', is_array($existingPerms) ? $existingPerms : [], true))) {
+            return response()->json([
+                'error' => 'Forbidden: Only a System Administrator can grant or modify system.admin permissions.',
+            ], 403);
+        }
 
         // Validate all submitted keys against catalog; reject unknown keys
         $allAllowedKeys = collect(self::PERMISSIONS_CATALOG)->flatten(1)->pluck('key')->all();
@@ -678,7 +765,7 @@ class AdminUserController extends Controller
      */
     public function resetPassword(Request $request, $id)
     {
-        $actorId = $this->checkAdmin($request);
+        $actorId = $this->checkAdmin($request, 'admin.manage_users');
 
         $targetUser = DB::table('users')->where('id', $id)->first();
         if (!$targetUser) {
@@ -689,15 +776,15 @@ class AdminUserController extends Controller
             'password' => 'required|string|min:6',
         ]);
 
-        DB::table('users')->where('id', $id)->update([
-            'password' => Hash::make($validated['password']),
-            'updated_at' => now(),
-        ]);
+        DB::transaction(function () use ($id, $validated) {
+            DB::table('users')->where('id', $id)->update([
+                'password' => Hash::make($validated['password']),
+                'updated_at' => now(),
+            ]);
 
-        // Revoke active Sanctum personal access tokens immediately
-        if (Schema::hasTable('personal_access_tokens')) {
+            // Revoke active Sanctum personal access tokens immediately
             DB::table('personal_access_tokens')->where('tokenable_id', $id)->delete();
-        }
+        });
 
         $this->audit(
             $actorId,
@@ -717,12 +804,7 @@ class AdminUserController extends Controller
      */
     public function updateStatus(Request $request, $id)
     {
-        $actorId = $this->checkAdmin($request);
-
-        $targetUser = DB::table('users')->where('id', $id)->first();
-        if (!$targetUser) {
-            return response()->json(['error' => 'User not found'], 404);
-        }
+        $actorId = $this->checkAdmin($request, 'admin.manage_users');
 
         $validated = $request->validate([
             'status' => 'required|in:active,suspended',
@@ -734,27 +816,40 @@ class AdminUserController extends Controller
             return response()->json(['error' => 'Safety violation: You cannot suspend your own account.'], 422);
         }
 
-        if ($targetUser->role === 'admin' && $newStatus === 'suspended') {
-            $otherActiveAdmins = DB::table('users')
-                ->where('role', 'admin')
-                ->where('status', 'active')
-                ->where('id', '!=', $id)
-                ->count();
-            if ($otherActiveAdmins === 0) {
-                return response()->json(['error' => 'Safety violation: Cannot suspend the only active Administrator.'], 422);
+        $targetUser = null;
+        $txResult = $this->runAdminMutationTransaction(function () use ($id, $newStatus, &$targetUser) {
+            $lockedRows = $this->lockTargetAndActiveAdmins((int) $id);
+            $targetUser = $lockedRows->firstWhere('id', (int) $id);
+            if (!$targetUser) {
+                return response()->json(['error' => 'User not found'], 404);
             }
-        }
 
-        if (Schema::hasColumn('users', 'status')) {
+            if ($targetUser->role === 'admin' && $newStatus === 'suspended') {
+                $otherActiveAdmins = $lockedRows->filter(function ($row) use ($id) {
+                    return $row->role === 'admin'
+                        && ($row->status ?? 'active') === 'active'
+                        && (int) $row->id !== (int) $id;
+                })->count();
+                if ($otherActiveAdmins === 0) {
+                    return response()->json(['error' => 'Safety violation: Cannot suspend the only active Administrator.'], 422);
+                }
+            }
+
             DB::table('users')->where('id', $id)->update([
                 'status' => $newStatus,
                 'updated_at' => now(),
             ]);
-        }
 
-        // Revoke tokens if suspended
-        if ($newStatus === 'suspended' && Schema::hasTable('personal_access_tokens')) {
-            DB::table('personal_access_tokens')->where('tokenable_id', $id)->delete();
+            // Revoke tokens if suspended
+            if ($newStatus === 'suspended') {
+                DB::table('personal_access_tokens')->where('tokenable_id', $id)->delete();
+            }
+
+            return null;
+        });
+
+        if ($txResult !== null) {
+            return $txResult;
         }
 
         $this->audit(
@@ -776,81 +871,85 @@ class AdminUserController extends Controller
      */
     public function destroy(Request $request, $id)
     {
-        $actorId = $this->checkAdmin($request);
+        $actorId = $this->checkAdmin($request, 'admin.manage_users');
 
         if ($actorId === (int)$id) {
             return response()->json(['error' => 'Safety violation: You cannot delete your own account.'], 422);
         }
 
-        $targetUser = DB::table('users')->where('id', $id)->first();
-        if (!$targetUser) {
-            return response()->json(['error' => 'User not found'], 404);
-        }
-
-        if ($targetUser->role === 'admin') {
-            $otherAdmins = DB::table('users')->where('role', 'admin')->where('id', '!=', $id)->count();
-            if ($otherAdmins === 0) {
-                return response()->json(['error' => 'Safety violation: Cannot delete the only remaining Administrator.'], 422);
+        $targetUser = null;
+        $txResult = $this->runAdminMutationTransaction(function () use ($id, &$targetUser) {
+            $lockedRows = $this->lockTargetAndActiveAdmins((int) $id);
+            $targetUser = $lockedRows->firstWhere('id', (int) $id);
+            if (!$targetUser) {
+                return response()->json(['error' => 'User not found'], 404);
             }
-        }
 
-        // Comprehensive dependency check across foreign-key referencing tables
-        $blockingDeps = [];
-        $checkTables = [
-            'projects' => ['created_by' => 'created projects', 'faculty_id' => 'assigned projects'],
-            'project_student' => ['student_id' => 'enrolled projects'],
-            'project_faculty' => ['faculty_id' => 'guided projects'],
-            'tasks' => ['assigned_to' => 'assigned tasks', 'created_by' => 'created tasks', 'reviewed_by' => 'task reviews'],
-            'modules' => ['created_by' => 'project modules'],
-            'client_payments' => ['recorded_by' => 'recorded client payments'],
-            'invoices' => ['created_by' => 'invoices'],
-            'project_finances' => ['created_by' => 'financial records', 'approved_by' => 'financial approvals'],
-            'project_closures' => ['closed_by' => 'project closures'],
-            'requirement_changes' => ['requested_by' => 'requirement changes', 'approved_by' => 'change approvals'],
-            'client_requirements' => ['uploaded_by' => 'client requirements'],
-            'student_work_logs' => ['student_id' => 'student work logs'],
-            'certificates' => ['issued_by' => 'issued certificates'],
-            'chats' => ['created_by' => 'chat channels'],
-            'chat_messages' => ['sender_id' => 'chat messages'],
-            'meetings' => ['created_by' => 'scheduled meetings'],
-        ];
-
-        foreach ($checkTables as $table => $columns) {
-            if (!Schema::hasTable($table)) continue;
-            foreach ($columns as $column => $label) {
-                if (!Schema::hasColumn($table, $column)) continue;
-                $count = DB::table($table)->where($column, $id)->count();
-                if ($count > 0) {
-                    $blockingDeps[] = "{$count} {$label}";
+            if ($targetUser->role === 'admin') {
+                $otherAdmins = $lockedRows->filter(function ($row) use ($id) {
+                    return $row->role === 'admin'
+                        && ($row->status ?? 'active') === 'active'
+                        && (int) $row->id !== (int) $id;
+                })->count();
+                if ($otherAdmins === 0) {
+                    return response()->json(['error' => 'Safety violation: Cannot delete the only remaining active Administrator.'], 422);
                 }
             }
-        }
 
-        if (!empty($blockingDeps)) {
-            return response()->json([
-                'error' => "Cannot delete user '{$targetUser->name}' because linked historical records exist: " . implode(', ', $blockingDeps) . ". To prevent breaking audit trails and system integrity, please suspend the user instead of deleting.",
-                'dependencies' => $blockingDeps,
-            ], 422);
-        }
+            // Comprehensive dependency check across foreign-key referencing tables
+            $blockingDeps = [];
+            $checkTables = [
+                'projects' => ['created_by' => 'created projects', 'faculty_id' => 'assigned projects'],
+                'project_student' => ['student_id' => 'enrolled projects'],
+                'project_faculty' => ['faculty_id' => 'guided projects'],
+                'tasks' => ['assigned_to' => 'assigned tasks', 'created_by' => 'created tasks', 'reviewed_by' => 'task reviews'],
+                'modules' => ['created_by' => 'project modules'],
+                'client_payments' => ['recorded_by' => 'recorded client payments'],
+                'invoices' => ['created_by' => 'invoices'],
+                'project_finances' => ['created_by' => 'financial records', 'approved_by' => 'financial approvals'],
+                'project_closures' => ['closed_by' => 'project closures'],
+                'requirement_changes' => ['requested_by' => 'requirement changes', 'approved_by' => 'change approvals'],
+                'client_requirements' => ['uploaded_by' => 'client requirements'],
+                'student_work_logs' => ['student_id' => 'student work logs'],
+                'certificates' => ['issued_by' => 'issued certificates'],
+                'chats' => ['created_by' => 'chat channels'],
+                'chat_messages' => ['sender_id' => 'chat messages'],
+                'meetings' => ['created_by' => 'scheduled meetings'],
+            ];
 
-        // If no blocking transactional dependencies, clean up profile tables and delete
-        if (Schema::hasTable('student_profiles')) {
+            foreach ($checkTables as $table => $columns) {
+                if (!Schema::hasTable($table)) continue;
+                foreach ($columns as $column => $label) {
+                    if (!Schema::hasColumn($table, $column)) continue;
+                    $count = DB::table($table)->where($column, $id)->count();
+                    if ($count > 0) {
+                        $blockingDeps[] = "{$count} {$label}";
+                    }
+                }
+            }
+
+            if (!empty($blockingDeps)) {
+                return response()->json([
+                    'error' => "Cannot delete user '{$targetUser->name}' because linked historical records exist: " . implode(', ', $blockingDeps) . ". To prevent breaking audit trails and system integrity, please suspend the user instead of deleting.",
+                    'dependencies' => $blockingDeps,
+                ], 422);
+            }
+
+            // If no blocking transactional dependencies, clean up profile tables and delete
             DB::table('student_profiles')->where('student_id', $id)->delete();
-        }
-        if (Schema::hasTable('faculty_profiles')) {
             DB::table('faculty_profiles')->where('faculty_id', $id)->delete();
-        }
-        if (Schema::hasTable('design_user_profiles')) {
             DB::table('design_user_profiles')->where('user_id', $id)->delete();
-        }
-        if (Schema::hasTable('personal_access_tokens')) {
             DB::table('personal_access_tokens')->where('tokenable_id', $id)->delete();
-        }
-        if (Schema::hasTable('audit_logs')) {
             DB::table('audit_logs')->where('user_id', $id)->delete();
-        }
 
-        DB::table('users')->where('id', $id)->delete();
+            DB::table('users')->where('id', $id)->delete();
+
+            return null;
+        });
+
+        if ($txResult !== null) {
+            return $txResult;
+        }
 
         $this->audit($actorId, 'User Deleted', "Admin permanently deleted user #{$id} ({$targetUser->name}, {$targetUser->email}).");
 
@@ -867,10 +966,6 @@ class AdminUserController extends Controller
     public function auditLogs(Request $request)
     {
         $this->checkAdmin($request);
-
-        if (!Schema::hasTable('audit_logs')) {
-            return response()->json(['status' => 'success', 'data' => [], 'pagination' => ['total' => 0]]);
-        }
 
         $query = DB::table('audit_logs')
             ->leftJoin('users', 'audit_logs.user_id', '=', 'users.id')
@@ -924,7 +1019,7 @@ class AdminUserController extends Controller
      */
     protected function syncRoleProfile(int $userId, string $role, array $data): void
     {
-        if ($role === 'student' && Schema::hasTable('student_profiles')) {
+        if ($role === 'student') {
             $profileData = [
                 'updated_at' => now(),
             ];
@@ -945,7 +1040,7 @@ class AdminUserController extends Controller
             } else {
                 DB::table('student_profiles')->where('student_id', $userId)->update($profileData);
             }
-        } elseif ($role === 'faculty' && Schema::hasTable('faculty_profiles')) {
+        } elseif ($role === 'faculty') {
             $profileData = [
                 'updated_at' => now(),
             ];
@@ -962,7 +1057,7 @@ class AdminUserController extends Controller
             } else {
                 DB::table('faculty_profiles')->where('faculty_id', $userId)->update($profileData);
             }
-        } elseif (($role === 'design_head' || $role === 'student') && Schema::hasTable('design_user_profiles')) {
+        } elseif ($role === 'design_head' || $role === 'student') {
             $profileData = [
                 'updated_at' => now(),
             ];

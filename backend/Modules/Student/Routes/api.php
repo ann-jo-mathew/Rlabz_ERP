@@ -2,8 +2,9 @@
 
 use Illuminate\Support\Facades\Route;
 use Modules\Student\Controllers\StudentController;
+use Modules\Student\Http\Middleware\StudentAccessMiddleware;
 
-Route::group(['prefix' => 'student', 'middleware' => ['auth.jwt']], function () {
+Route::group(['prefix' => 'student', 'middleware' => ['auth.jwt', StudentAccessMiddleware::class . ':view-student']], function () {
     Route::get('/projects', [StudentController::class, 'getProjects']);
     Route::get('/projects/{projectId}/tasks', [StudentController::class, 'getProjectTasks']);
     Route::get('/sprints', [StudentController::class, 'getSprints']);

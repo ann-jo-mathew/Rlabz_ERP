@@ -13357,5 +13357,197 @@ body:has(.student-portal-container) .noti-bell-btn {
   border: 1.5px solid #EF4444;
 }
 
+/* ==========================================================================
+   FINANCE KPI CARD CONSISTENCY OVERRIDE (ALL STUDENT PORTAL STAT CARDS)
+   Aligns all Student KPI cards visually with Finance .fin-kpi-card
+   ========================================================================== */
+:is(
+  .student-dash-kpi-card,
+  .student-wl-kpi-card,
+  .student-rep-kpi-card,
+  .student-cert-kpi-card,
+  .student-meet-kpi-card,
+  .student-git-kpi-card,
+  .student-comm-kpi-card,
+  .student-proj-kpi-card
+) {
+  border-radius: var(--radius-lg, 16px) !important;
+  padding: 1.4rem 1.6rem !important;
+  border: none !important;
+  transition: var(--transition, all 0.25s cubic-bezier(0.4, 0, 0.2, 1)) !important;
+}
+
+:is(
+  .student-dash-kpi-card,
+  .student-wl-kpi-card,
+  .student-rep-kpi-card,
+  .student-cert-kpi-card,
+  .student-meet-kpi-card,
+  .student-git-kpi-card,
+  .student-comm-kpi-card,
+  .student-proj-kpi-card
+)::after {
+  content: '';
+  position: absolute !important;
+  top: -30px !important;
+  right: -30px !important;
+  left: auto !important;
+  bottom: auto !important;
+  width: 110px !important;
+  height: 110px !important;
+  border-radius: 50% !important;
+  background: rgba(255, 255, 255, 0.12) !important;
+  background-image: none !important;
+  pointer-events: none !important;
+}
+
+:is(
+  .student-dash-kpi-card,
+  .student-wl-kpi-card,
+  .student-rep-kpi-card,
+  .student-cert-kpi-card,
+  .student-meet-kpi-card,
+  .student-git-kpi-card,
+  .student-comm-kpi-card,
+  .student-proj-kpi-card
+):hover {
+  transform: translateY(-3px) !important;
+  box-shadow: var(--shadow-lg, 0 10px 25px rgba(0, 0, 0, 0.14)) !important;
+}
+
+:is(
+  .student-dash-kpi-card,
+  .student-wl-kpi-card,
+  .student-rep-kpi-card,
+  .student-cert-kpi-card,
+  .student-meet-kpi-card,
+  .student-git-kpi-card,
+  .student-comm-kpi-card,
+  .student-proj-kpi-card
+):hover::after {
+  transform: none !important;
+}
+
+:is(
+  .student-dash-kpi-card,
+  .student-wl-kpi-card,
+  .student-rep-kpi-card,
+  .student-cert-kpi-card,
+  .student-meet-kpi-card,
+  .student-git-kpi-card,
+  .student-comm-kpi-card,
+  .student-proj-kpi-card
+).kpi-sidebar-primary {
+  background: linear-gradient(135deg, #064e3b 0%, #059669 100%) !important;
+  box-shadow: 0 4px 14px rgba(5, 150, 105, 0.25) !important;
+}
+
+:is(
+  .student-dash-kpi-card,
+  .student-wl-kpi-card,
+  .student-rep-kpi-card,
+  .student-cert-kpi-card,
+  .student-meet-kpi-card,
+  .student-git-kpi-card,
+  .student-comm-kpi-card,
+  .student-proj-kpi-card
+).kpi-purple {
+  background: linear-gradient(135deg, #a855f7, #9333ea) !important;
+  box-shadow: 0 4px 14px rgba(168, 85, 247, 0.22) !important;
+}
+
+:is(
+  .student-dash-kpi-card,
+  .student-wl-kpi-card,
+  .student-rep-kpi-card,
+  .student-cert-kpi-card,
+  .student-meet-kpi-card,
+  .student-git-kpi-card,
+  .student-comm-kpi-card,
+  .student-proj-kpi-card
+).kpi-indigo {
+  background: linear-gradient(135deg, #6366f1, #4f46e5) !important;
+  box-shadow: 0 4px 14px rgba(99, 102, 241, 0.22) !important;
+}
+
+:is(
+  .student-dash-kpi-card,
+  .student-wl-kpi-card,
+  .student-rep-kpi-card,
+  .student-cert-kpi-card,
+  .student-meet-kpi-card,
+  .student-git-kpi-card,
+  .student-comm-kpi-card,
+  .student-proj-kpi-card
+).kpi-teal {
+  background: linear-gradient(135deg, #00897B, #00796B) !important;
+  box-shadow: 0 4px 14px rgba(0, 137, 123, 0.22) !important;
+}
+
+:is(
+  .student-dash-kpi-card,
+  .student-wl-kpi-card,
+  .student-rep-kpi-card,
+  .student-cert-kpi-card,
+  .student-meet-kpi-card,
+  .student-git-kpi-card,
+  .student-comm-kpi-card,
+  .student-proj-kpi-card
+).kpi-amber {
+  background: linear-gradient(135deg, #f59e0b, #d97706) !important;
+  box-shadow: 0 4px 14px rgba(245, 158, 11, 0.22) !important;
+}
+
+:is(
+  .student-dash-kpi-card,
+  .student-wl-kpi-card,
+  .student-rep-kpi-card,
+  .student-cert-kpi-card,
+  .student-meet-kpi-card,
+  .student-git-kpi-card,
+  .student-comm-kpi-card,
+  .student-proj-kpi-card
+).kpi-crimson {
+  background: linear-gradient(135deg, #ef4444, #dc2626) !important;
+  box-shadow: 0 4px 14px rgba(239, 68, 68, 0.22) !important;
+}
+
+:is(
+  .student-dash-kpi-card .student-dash-kpi-val,
+  .student-wl-kpi-card .student-wl-kpi-val,
+  .student-rep-kpi-card .student-rep-kpi-val,
+  .student-cert-kpi-card .student-cert-kpi-val,
+  .student-meet-kpi-card .student-meet-kpi-val,
+  .student-git-kpi-card .student-git-kpi-val,
+  .student-comm-kpi-card .student-comm-kpi-val,
+  .student-proj-kpi-card .student-proj-kpi-val
+) {
+  font-size: 1.85rem !important;
+  font-weight: 800 !important;
+  letter-spacing: -0.02em !important;
+  line-height: 1.1 !important;
+  text-shadow: none !important;
+  color: #ffffff !important;
+}
+
+:is(
+  .student-dash-kpi-card .student-dash-kpi-lbl,
+  .student-wl-kpi-card .student-wl-kpi-lbl,
+  .student-rep-kpi-card .student-rep-kpi-lbl,
+  .student-cert-kpi-card .student-cert-kpi-lbl,
+  .student-meet-kpi-card .student-meet-kpi-lbl,
+  .student-git-kpi-card .student-git-kpi-lbl,
+  .student-comm-kpi-card .student-comm-kpi-lbl,
+  .student-proj-kpi-card .student-proj-kpi-lbl
+) {
+  font-size: 0.78rem !important;
+  font-weight: 600 !important;
+  text-transform: uppercase !important;
+  text-shadow: none !important;
+  letter-spacing: 0.06em !important;
+  opacity: 0.85 !important;
+  color: #ffffff !important;
+}
+
 
 

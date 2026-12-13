@@ -18,24 +18,12 @@ class StudentController extends Controller
     {
         $authUser = $request->get('auth_user') ?: $request->auth_user;
         if (is_array($authUser)) {
-            return $authUser['sub'] ?? $authUser['id'] ?? null;
+            $sub = $authUser['sub'] ?? null;
+            return ($sub !== null && (int) $sub > 0) ? (int) $sub : null;
         }
         if (is_object($authUser)) {
-            return $authUser->sub ?? $authUser->id ?? null;
-        }
-        $user = $request->user();
-        if ($user) {
-            return $user->id ?? null;
-        }
-        $token = $request->bearerToken() ?: $request->query('token');
-        if ($token) {
-            $parts = explode('.', $token);
-            if (count($parts) === 3) {
-                $payload = json_decode(base64_decode(str_replace(['-', '_'], ['+', '/'], $parts[1])), true);
-                if (isset($payload['sub'])) {
-                    return $payload['sub'];
-                }
-            }
+            $sub = $authUser->sub ?? null;
+            return ($sub !== null && (int) $sub > 0) ? (int) $sub : null;
         }
         return null;
     }
@@ -282,6 +270,10 @@ class StudentController extends Controller
             ->pluck('project_id')
             ->toArray();
 
+        if (empty($assignedModuleIds) && empty($projectIds)) {
+            return response()->json([]);
+        }
+
         $modules = DB::table('modules')
             ->where(function ($q) use ($assignedModuleIds, $projectIds) {
                 if (!empty($assignedModuleIds)) {
@@ -361,6 +353,10 @@ class StudentController extends Controller
         $name = $request->input('name');
         $status = $request->input('status', 'DRAFT');
 
+        if (!$projectId || !DB::table('project_student')->where('project_id', $projectId)->where('student_id', $studentId)->exists()) {
+            return response()->json(['error' => 'Forbidden: You are not assigned to this project.'], 403);
+        }
+
         // Map status
         $dbStatus = 'not_started';
         if ($status === 'COMPLETED') {
@@ -387,48 +383,55 @@ class StudentController extends Controller
             'updated_at' => now(),
         ];
 
-        // Check if sprintId is a valid database record or custom timestamp
-        $exists = false;
+        // Check if sprintId is a valid database record owned by this student in this project
+        $existingModule = null;
         if ($sprintId && $sprintId < 1000000000) {
-            $exists = DB::table('modules')->where('id', $sprintId)->exists();
+            $existingModule = DB::table('modules')->where('id', $sprintId)->first();
+            if ($existingModule) {
+                if ((int) $existingModule->project_id !== (int) $projectId || (int) $existingModule->created_by !== (int) $studentId) {
+                    return response()->json(['error' => 'Forbidden: You cannot modify another user\'s or project\'s sprint.'], 403);
+                }
+            }
         }
-
-        if ($exists) {
-            DB::table('modules')->where('id', $sprintId)->update($moduleData);
-            $insertedModuleId = $sprintId;
-        } else {
-            $moduleData['created_at'] = now();
-            $insertedModuleId = DB::table('modules')->insertGetId($moduleData);
-        }
-
-        // Sync Tasks
-        DB::table('tasks')->where('module_id', $insertedModuleId)->delete();
 
         $tasks = $request->input('tasks', []);
-        foreach ($tasks as $task) {
-            $assigneeId = DB::table('users')->where('name', $task['assignee'])->value('id') ?: $studentId;
-            
-            $taskStatus = 'todo';
-            $fStatus = strtolower($task['status']);
-            if ($fStatus === 'completed') {
-                $taskStatus = 'completed';
-            } elseif ($fStatus === 'in progress') {
-                $taskStatus = 'in_progress';
-            } elseif ($fStatus === 'blocked') {
-                $taskStatus = 'blocked';
+        DB::transaction(function () use ($existingModule, $sprintId, $moduleData, $tasks, $studentId) {
+            if ($existingModule) {
+                DB::table('modules')->where('id', $sprintId)->update($moduleData);
+                $insertedModuleId = $sprintId;
+            } else {
+                $moduleData['created_at'] = now();
+                $insertedModuleId = DB::table('modules')->insertGetId($moduleData);
             }
 
-            DB::table('tasks')->insert([
-                'module_id' => $insertedModuleId,
-                'title' => $task['name'],
-                'description' => '',
-                'assigned_to' => $assigneeId,
-                'status' => $taskStatus,
-                'created_by' => $studentId,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
-        }
+            // Sync Tasks atomically inside transaction
+            DB::table('tasks')->where('module_id', $insertedModuleId)->delete();
+
+            foreach ($tasks as $task) {
+                $assigneeId = DB::table('users')->where('name', $task['assignee'] ?? '')->value('id') ?: $studentId;
+
+                $taskStatus = 'todo';
+                $fStatus = strtolower($task['status'] ?? '');
+                if ($fStatus === 'completed') {
+                    $taskStatus = 'completed';
+                } elseif ($fStatus === 'in progress') {
+                    $taskStatus = 'in_progress';
+                } elseif ($fStatus === 'blocked') {
+                    $taskStatus = 'blocked';
+                }
+
+                DB::table('tasks')->insert([
+                    'module_id' => $insertedModuleId,
+                    'title' => $task['name'] ?? 'Untitled Task',
+                    'description' => '',
+                    'assigned_to' => $assigneeId,
+                    'status' => $taskStatus,
+                    'created_by' => $studentId,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
+        });
 
         return response()->json(['success' => true]);
     }
@@ -732,16 +735,14 @@ class StudentController extends Controller
         // Automatically create or update the corresponding Weekly Progress Report
         StudentReport::syncWeekly($studentId, $projectId, $reportDate);
 
-        if (Schema::hasTable('notifications')) {
-            DB::table('notifications')->insert([
-                'user_id' => $studentId,
-                'type' => 'report',
-                'message' => "Daily Report for {$reportDate} logged (Task T-{$taskId}). Weekly Progress updated.",
-                'is_read' => false,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
-        }
+        DB::table('notifications')->insert([
+            'user_id' => $studentId,
+            'type' => 'report',
+            'message' => "Daily Report for {$reportDate} logged (Task T-{$taskId}). Weekly Progress updated.",
+            'is_read' => false,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
 
         return response()->json([
             'success' => true,
@@ -833,6 +834,8 @@ class StudentController extends Controller
         }
 
         $taskId = intval($request->input('taskId'));
+        $projectId = $request->input('projectId');
+        $projectTitle = $request->input('projectTitle');
         $task = null;
 
         if ($taskId) {
@@ -870,15 +873,7 @@ class StudentController extends Controller
             ->first();
 
         if (!$ps) {
-            $psId = DB::table('project_student')->insertGetId([
-                'project_id' => $project->id,
-                'student_id' => $studentId,
-                'role' => 'developer',
-                'assigned_date' => now()->toDateString(),
-                'created_at' => now(),
-                'updated_at' => now()
-            ]);
-            $ps = (object)['id' => $psId];
+            return response()->json(['error' => 'Forbidden: You are not assigned to this project.'], 403);
         }
 
         if (!$taskId) {
@@ -931,93 +926,91 @@ class StudentController extends Controller
             'updated_at' => now()
         ]);
 
-        if (Schema::hasTable('notifications')) {
-            DB::table('notifications')->insert([
-                'user_id' => $studentId,
-                'project_id' => $project->id,
-                'type' => 'work_log',
-                'message' => "Daily Work Log for {$workDate} successfully submitted",
-                'is_read' => false,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
+        DB::table('notifications')->insert([
+            'user_id' => $studentId,
+            'project_id' => $project->id,
+            'type' => 'work_log',
+            'message' => "Daily Work Log for {$workDate} successfully submitted",
+            'is_read' => false,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
 
-            // If expected time exceeds for the task in worklog, alert the corresponding coordinator
-            if ($taskId) {
-                $taskRecord = DB::table('tasks')->where('id', $taskId)->first();
-                if ($taskRecord) {
-                    $expectedHours = floatval($taskRecord->weight ?? 0);
-                    $totalLoggedHours = floatval(
-                        DB::table('student_work_logs')
-                            ->where('task_id', $taskId)
-                            ->sum('hours_worked')
-                    );
-                    $totalLoggedHours = round($totalLoggedHours, 2);
+        // If expected time exceeds for the task in worklog, alert the corresponding coordinator
+        if ($taskId) {
+            $taskRecord = DB::table('tasks')->where('id', $taskId)->first();
+            if ($taskRecord) {
+                $expectedHours = floatval($taskRecord->weight ?? 0);
+                $totalLoggedHours = floatval(
+                    DB::table('student_work_logs')
+                        ->where('task_id', $taskId)
+                        ->sum('hours_worked')
+                );
+                $totalLoggedHours = round($totalLoggedHours, 2);
 
-                    $hoursExceeded = ($expectedHours > 0 && $totalLoggedHours > $expectedHours);
-                    $dateExceeded = (!empty($taskRecord->due_date) && $workDate > $taskRecord->due_date);
+                $hoursExceeded = ($expectedHours > 0 && $totalLoggedHours > $expectedHours);
+                $dateExceeded = (!empty($taskRecord->due_date) && $workDate > $taskRecord->due_date);
 
-                    if ($hoursExceeded || $dateExceeded) {
-                        // Find the corresponding coordinator who oversees/created this project
-                        $coordinatorIds = [];
-                        if (!empty($project->created_by)) {
-                            $creator = DB::table('users')->where('id', $project->created_by)->first();
-                            if ($creator && $creator->role === 'coordinator') {
-                                $coordinatorIds[] = $creator->id;
-                            }
+                if ($hoursExceeded || $dateExceeded) {
+                    // Find the corresponding coordinator who oversees/created this project
+                    $coordinatorIds = [];
+                    if (!empty($project->created_by)) {
+                        $creator = DB::table('users')->where('id', $project->created_by)->first();
+                        if ($creator && $creator->role === 'coordinator') {
+                            $coordinatorIds[] = $creator->id;
                         }
-                        if (empty($coordinatorIds)) {
-                            $coordinatorIds = DB::table('users')
-                                ->where('role', 'coordinator')
-                                ->pluck('id')
-                                ->toArray();
+                    }
+                    if (empty($coordinatorIds)) {
+                        $coordinatorIds = DB::table('users')
+                            ->where('role', 'coordinator')
+                            ->pluck('id')
+                            ->toArray();
+                    }
+
+                    $studentUser = DB::table('users')->where('id', $studentId)->first();
+                    $studentName = $studentUser ? $studentUser->name : 'Student';
+                    $taskTitle = $taskRecord->title ?? 'Assigned Task';
+                    $projTitle = $project->title ?? 'Project';
+
+                    if ($hoursExceeded) {
+                        $diff = round($totalLoggedHours - $expectedHours, 2);
+                        $alertMessage = "Alert: Expected time exceeded for task '{$taskTitle}' in project '{$projTitle}'. {$totalLoggedHours} hrs logged out of {$expectedHours} hrs planned (+{$diff} hrs) by {$studentName}.";
+                        if ($dateExceeded) {
+                            $alertMessage .= " Also logged past due date ({$taskRecord->due_date}).";
                         }
+                    } else {
+                        $alertMessage = "Alert: Work logged past expected due date for task '{$taskTitle}' in project '{$projTitle}'. Date: {$workDate} (due: {$taskRecord->due_date}) by {$studentName}.";
+                    }
 
-                        $studentUser = DB::table('users')->where('id', $studentId)->first();
-                        $studentName = $studentUser ? $studentUser->name : 'Student';
-                        $taskTitle = $taskRecord->title ?? 'Assigned Task';
-                        $projTitle = $project->title ?? 'Project';
+                    foreach (array_unique($coordinatorIds) as $coordId) {
+                        // Check if an unread notification for this task already exists to prevent duplicate spam
+                        $existingAlert = DB::table('notifications')
+                            ->where('user_id', $coordId)
+                            ->where('project_id', $project->id)
+                            ->where('type', 'task_time_exceeded')
+                            ->where('message', 'like', "%task '{$taskTitle}'%")
+                            ->where('is_read', 0)
+                            ->first();
 
-                        if ($hoursExceeded) {
-                            $diff = round($totalLoggedHours - $expectedHours, 2);
-                            $alertMessage = "Alert: Expected time exceeded for task '{$taskTitle}' in project '{$projTitle}'. {$totalLoggedHours} hrs logged out of {$expectedHours} hrs planned (+{$diff} hrs) by {$studentName}.";
-                            if ($dateExceeded) {
-                                $alertMessage .= " Also logged past due date ({$taskRecord->due_date}).";
-                            }
-                        } else {
-                            $alertMessage = "Alert: Work logged past expected due date for task '{$taskTitle}' in project '{$projTitle}'. Date: {$workDate} (due: {$taskRecord->due_date}) by {$studentName}.";
-                        }
-
-                        foreach (array_unique($coordinatorIds) as $coordId) {
-                            // Check if an unread notification for this task already exists to prevent duplicate spam
-                            $existingAlert = DB::table('notifications')
-                                ->where('user_id', $coordId)
-                                ->where('project_id', $project->id)
-                                ->where('type', 'task_time_exceeded')
-                                ->where('message', 'like', "%task '{$taskTitle}'%")
-                                ->where('is_read', 0)
-                                ->first();
-
-                            if ($existingAlert) {
-                                DB::table('notifications')
-                                    ->where('id', $existingAlert->id)
-                                    ->update([
-                                        'message' => $alertMessage,
-                                        'urgency' => 'high',
-                                        'updated_at' => now(),
-                                    ]);
-                        } else {
-                                DB::table('notifications')->insert([
-                                    'user_id' => $coordId,
-                                    'project_id' => $project->id,
-                                    'type' => 'task_time_exceeded',
-                                    'urgency' => 'high',
+                        if ($existingAlert) {
+                            DB::table('notifications')
+                                ->where('id', $existingAlert->id)
+                                ->update([
                                     'message' => $alertMessage,
-                                    'is_read' => 0,
-                                    'created_at' => now(),
+                                    'urgency' => 'high',
                                     'updated_at' => now(),
                                 ]);
-                            }
+                        } else {
+                            DB::table('notifications')->insert([
+                                'user_id' => $coordId,
+                                'project_id' => $project->id,
+                                'type' => 'task_time_exceeded',
+                                'urgency' => 'high',
+                                'message' => $alertMessage,
+                                'is_read' => 0,
+                                'created_at' => now(),
+                                'updated_at' => now(),
+                            ]);
                         }
                     }
                 }
@@ -1225,16 +1218,14 @@ class StudentController extends Controller
             ]
         );
 
-        if (Schema::hasTable('notifications')) {
-            DB::table('notifications')->insert([
-                'user_id' => $studentId,
-                'type' => 'github',
-                'message' => "Main GitHub repository URL updated for {$project->title}",
-                'is_read' => false,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
-        }
+        DB::table('notifications')->insert([
+            'user_id' => $studentId,
+            'type' => 'github',
+            'message' => "Main GitHub repository URL updated for {$project->title}",
+            'is_read' => false,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
 
         return response()->json(['success' => true]);
     }
@@ -1383,6 +1374,10 @@ class StudentController extends Controller
             return response()->json(['error' => 'Task not found.'], 404);
         }
 
+        if ((int) $task->assigned_to !== (int) $studentId) {
+            return response()->json(['error' => 'Forbidden: You can only update tasks assigned to you.'], 403);
+        }
+
         $githubRepoId = $request->input('github_repository_id');
         $githubPrUrl = $request->input('github_pr_url');
 
@@ -1440,12 +1435,13 @@ class StudentController extends Controller
             ->pluck('project_id')
             ->toArray();
 
-        $participantMeetingIds = [];
-        if (Schema::hasTable('meeting_participants')) {
-            $participantMeetingIds = DB::table('meeting_participants')
-                ->where('user_id', $studentId)
-                ->pluck('meeting_id')
-                ->toArray();
+        $participantMeetingIds = DB::table('meeting_participants')
+            ->where('user_id', $studentId)
+            ->pluck('meeting_id')
+            ->toArray();
+
+        if (empty($projectIds) && empty($participantMeetingIds)) {
+            return response()->json([]);
         }
 
         $meetings = DB::table('meetings')
@@ -1485,37 +1481,31 @@ class StudentController extends Controller
                 $isUpcoming = ($rawStatus === 'scheduled' || $rawStatus === 'upcoming' || (!$isCompleted && !$isCancelled));
 
                 // Fetch meeting notes from meeting_notes table
-                $notesRecord = null;
-                if (Schema::hasTable('meeting_notes')) {
-                    $notesRecord = DB::table('meeting_notes')
-                        ->leftJoin('users as uploader', 'uploader.id', '=', 'meeting_notes.uploaded_by')
-                        ->where('meeting_id', $m->id)
-                        ->select(
-                            'meeting_notes.id',
-                            'meeting_notes.minutes',
-                            'meeting_notes.important_decisions',
-                            'meeting_notes.uploaded_on',
-                            'uploader.name as uploaded_by_name'
-                        )
-                        ->latest('meeting_notes.id')
-                        ->first();
-                }
+                $notesRecord = DB::table('meeting_notes')
+                    ->leftJoin('users as uploader', 'uploader.id', '=', 'meeting_notes.uploaded_by')
+                    ->where('meeting_id', $m->id)
+                    ->select(
+                        'meeting_notes.id',
+                        'meeting_notes.minutes',
+                        'meeting_notes.important_decisions',
+                        'meeting_notes.uploaded_on',
+                        'uploader.name as uploaded_by_name'
+                    )
+                    ->latest('meeting_notes.id')
+                    ->first();
 
                 // Fetch meeting participants from meeting_participants table
-                $participants = [];
-                if (Schema::hasTable('meeting_participants')) {
-                    $participants = DB::table('meeting_participants')
-                        ->join('users', 'users.id', '=', 'meeting_participants.user_id')
-                        ->where('meeting_participants.meeting_id', $m->id)
-                        ->select(
-                            'users.id as user_id',
-                            'users.name',
-                            'users.email',
-                            'users.role',
-                            'meeting_participants.attendance_status'
-                        )
-                        ->get();
-                }
+                $participants = DB::table('meeting_participants')
+                    ->join('users', 'users.id', '=', 'meeting_participants.user_id')
+                    ->where('meeting_participants.meeting_id', $m->id)
+                    ->select(
+                        'users.id as user_id',
+                        'users.name',
+                        'users.email',
+                        'users.role',
+                        'meeting_participants.attendance_status'
+                    )
+                    ->get();
 
                 return [
                     'id' => $m->id,
@@ -1558,20 +1548,98 @@ class StudentController extends Controller
     private function ensureChatParticipant($chatId, $userId)
     {
         if (!$chatId || !$userId) return;
-        $exists = DB::table('chat_participants')
-            ->where('chat_id', $chatId)
-            ->where('user_id', $userId)
-            ->exists();
+        try {
+            $exists = DB::table('chat_participants')
+                ->where('chat_id', $chatId)
+                ->where('user_id', $userId)
+                ->exists();
 
-        if (!$exists) {
-            DB::table('chat_participants')->insert([
-                'chat_id' => $chatId,
-                'user_id' => $userId,
-                'joined_at' => now(),
+            if (!$exists) {
+                DB::table('chat_participants')->insert([
+                    'chat_id' => $chatId,
+                    'user_id' => $userId,
+                    'joined_at' => now(),
+                    'created_at' => now(),
+                    'updated_at' => now()
+                ]);
+            }
+        } catch (\Throwable $e) {
+            \Log::warning('Student chat participant sync skipped: ' . $e->getMessage());
+        }
+    }
+
+    private function resolveProjectChatId($projectId, $studentId, $facultyId, $type)
+    {
+        if ($type === 'individual' && $facultyId) {
+            $chat = DB::table('chats')
+                ->where('project_id', $projectId)
+                ->where('title', "Individual: Faculty-{$facultyId}_Student-{$studentId}")
+                ->first();
+
+            if (!$chat) {
+                try {
+                    $chat = DB::table('chats')
+                        ->join('chat_participants as p1', 'p1.chat_id', '=', 'chats.id')
+                        ->join('chat_participants as p2', 'p2.chat_id', '=', 'chats.id')
+                        ->where('chats.project_id', $projectId)
+                        ->where('chats.title', 'like', 'Individual:%')
+                        ->where('p1.user_id', $facultyId)
+                        ->where('p2.user_id', $studentId)
+                        ->select('chats.id')
+                        ->first();
+                } catch (\Throwable $e) {
+                    \Log::warning('Student individual chat participant lookup skipped: ' . $e->getMessage());
+                    $chat = null;
+                }
+            }
+
+            if (!$chat) {
+                $chatId = DB::table('chats')->insertGetId([
+                    'project_id' => $projectId,
+                    'title' => "Individual: Faculty-{$facultyId}_Student-{$studentId}",
+                    'created_by' => $studentId,
+                    'is_active' => true,
+                    'created_at' => now(),
+                    'updated_at' => now()
+                ]);
+            } else {
+                $chatId = $chat->id;
+            }
+
+            $this->ensureChatParticipant($chatId, $studentId);
+            $this->ensureChatParticipant($chatId, $facultyId);
+
+            return $chatId;
+        }
+
+        $chat = DB::table('chats')
+            ->where('project_id', $projectId)
+            ->where(function ($q) {
+                $q->where('title', 'Project Group Chat')
+                  ->orWhere('title', 'Project Chat')
+                  ->orWhereNull('title');
+            })
+            ->first();
+
+        if (!$chat) {
+            $chatId = DB::table('chats')->insertGetId([
+                'project_id' => $projectId,
+                'title' => 'Project Group Chat',
+                'created_by' => $studentId,
+                'is_active' => true,
                 'created_at' => now(),
                 'updated_at' => now()
             ]);
+        } else {
+            $chatId = $chat->id;
         }
+
+        $this->ensureChatParticipant($chatId, $studentId);
+        if ($facultyId) {
+            $this->ensureChatParticipant($chatId, $facultyId);
+        }
+
+        return $chatId;
     }
 
     public function getChatMessages(Request $request, $projectId)
@@ -1579,6 +1647,10 @@ class StudentController extends Controller
         $studentId = $this->getStudentId($request);
         if (!$studentId) {
             return response()->json(['error' => 'Unauthorized'], 401);
+        }
+
+        if (!DB::table('project_student')->where('project_id', $projectId)->where('student_id', $studentId)->exists()) {
+            return response()->json(['error' => 'Forbidden: You are not assigned to this project.'], 403);
         }
 
         $type = $request->query('type', null);
@@ -1600,70 +1672,7 @@ class StudentController extends Controller
             $type = ($hasIndividualChat || $facultyId) ? 'individual' : 'group';
         }
 
-        if ($type === 'individual' && $facultyId) {
-            // Find or create 1-on-1 chat with assigned supervisor
-            $chat = DB::table('chats')
-                ->where('project_id', $projectId)
-                ->where('title', "Individual: Faculty-{$facultyId}_Student-{$studentId}")
-                ->first();
-
-            if (!$chat) {
-                // Check by participants as fallback
-                $chat = DB::table('chats')
-                    ->join('chat_participants as p1', 'p1.chat_id', '=', 'chats.id')
-                    ->join('chat_participants as p2', 'p2.chat_id', '=', 'chats.id')
-                    ->where('chats.project_id', $projectId)
-                    ->where('chats.title', 'like', 'Individual:%')
-                    ->where('p1.user_id', $facultyId)
-                    ->where('p2.user_id', $studentId)
-                    ->select('chats.id')
-                    ->first();
-            }
-
-            if (!$chat) {
-                $chatId = DB::table('chats')->insertGetId([
-                    'project_id' => $projectId,
-                    'title' => "Individual: Faculty-{$facultyId}_Student-{$studentId}",
-                    'created_by' => $studentId,
-                    'is_active' => true,
-                    'created_at' => now(),
-                    'updated_at' => now()
-                ]);
-            } else {
-                $chatId = $chat->id;
-            }
-
-            $this->ensureChatParticipant($chatId, $studentId);
-            $this->ensureChatParticipant($chatId, $facultyId);
-        } else {
-            // Group chat for project
-            $chat = DB::table('chats')
-                ->where('project_id', $projectId)
-                ->where(function ($q) {
-                    $q->where('title', 'Project Group Chat')
-                      ->orWhere('title', 'Project Chat')
-                      ->orWhereNull('title');
-                })
-                ->first();
-
-            if (!$chat) {
-                $chatId = DB::table('chats')->insertGetId([
-                    'project_id' => $projectId,
-                    'title' => 'Project Group Chat',
-                    'created_by' => $studentId,
-                    'is_active' => true,
-                    'created_at' => now(),
-                    'updated_at' => now()
-                ]);
-            } else {
-                $chatId = $chat->id;
-            }
-
-            $this->ensureChatParticipant($chatId, $studentId);
-            if ($facultyId) {
-                $this->ensureChatParticipant($chatId, $facultyId);
-            }
-        }
+        $chatId = $this->resolveProjectChatId($projectId, $studentId, $facultyId, $type);
 
         $messages = DB::table('chat_messages')
             ->join('users', 'users.id', '=', 'chat_messages.sender_id')
@@ -1719,6 +1728,10 @@ class StudentController extends Controller
             return response()->json(['error' => 'Unauthorized'], 401);
         }
 
+        if (!DB::table('project_student')->where('project_id', $projectId)->where('student_id', $studentId)->exists()) {
+            return response()->json(['error' => 'Forbidden: You are not assigned to this project.'], 403);
+        }
+
         $type = $request->input('type', null);
 
         $facultyId = DB::table('project_faculty')
@@ -1729,69 +1742,9 @@ class StudentController extends Controller
             $type = $facultyId ? 'individual' : 'group';
         }
 
-        if ($type === 'individual' && $facultyId) {
-            $chat = DB::table('chats')
-                ->where('project_id', $projectId)
-                ->where('title', "Individual: Faculty-{$facultyId}_Student-{$studentId}")
-                ->first();
+        $chatId = $this->resolveProjectChatId($projectId, $studentId, $facultyId, $type);
 
-            if (!$chat) {
-                $chat = DB::table('chats')
-                    ->join('chat_participants as p1', 'p1.chat_id', '=', 'chats.id')
-                    ->join('chat_participants as p2', 'p2.chat_id', '=', 'chats.id')
-                    ->where('chats.project_id', $projectId)
-                    ->where('chats.title', 'like', 'Individual:%')
-                    ->where('p1.user_id', $facultyId)
-                    ->where('p2.user_id', $studentId)
-                    ->select('chats.id')
-                    ->first();
-            }
-
-            if (!$chat) {
-                $chatId = DB::table('chats')->insertGetId([
-                    'project_id' => $projectId,
-                    'title' => "Individual: Faculty-{$facultyId}_Student-{$studentId}",
-                    'created_by' => $studentId,
-                    'is_active' => true,
-                    'created_at' => now(),
-                    'updated_at' => now()
-                ]);
-            } else {
-                $chatId = $chat->id;
-            }
-
-            $this->ensureChatParticipant($chatId, $studentId);
-            $this->ensureChatParticipant($chatId, $facultyId);
-        } else {
-            $chat = DB::table('chats')
-                ->where('project_id', $projectId)
-                ->where(function ($q) {
-                    $q->where('title', 'Project Group Chat')
-                      ->orWhere('title', 'Project Chat')
-                      ->orWhereNull('title');
-                })
-                ->first();
-
-            if (!$chat) {
-                $chatId = DB::table('chats')->insertGetId([
-                    'project_id' => $projectId,
-                    'title' => 'Project Group Chat',
-                    'created_by' => $studentId,
-                    'is_active' => true,
-                    'created_at' => now(),
-                    'updated_at' => now()
-                ]);
-            } else {
-                $chatId = $chat->id;
-            }
-
-            $this->ensureChatParticipant($chatId, $studentId);
-            if ($facultyId) {
-                $this->ensureChatParticipant($chatId, $facultyId);
-            }
-        }
-
-        $text = trim($request->input('text', ''));
+        $text = trim((string) ($request->input('text') ?? ''));
         $attachment = null;
 
         if ($request->hasFile('file')) {
@@ -1888,99 +1841,16 @@ class StudentController extends Controller
             return response()->json(['error' => 'Unauthorized'], 401);
         }
 
-        if (!Schema::hasTable('notifications')) {
-            return response()->json([]);
-        }
-
         $notifs = DB::table('notifications')
             ->where('user_id', $studentId)
             ->orderBy('created_at', 'desc')
             ->limit(20)
             ->get();
 
-        // If no notifications exist yet in DB for this student, synthesize and store initial real activity notifications
-        if ($notifs->isEmpty()) {
-            $initialNotifs = [];
-
-            // 1. Scheduled meetings for this student
-            $meetings = DB::table('meetings')
-                ->join('meeting_participants', 'meetings.id', '=', 'meeting_participants.meeting_id')
-                ->where('meeting_participants.user_id', $studentId)
-                ->orderBy('meetings.scheduled_at', 'desc')
-                ->limit(3)
-                ->select('meetings.title', 'meetings.scheduled_at')
-                ->get();
-
-            foreach ($meetings as $m) {
-                $schedDate = date('M d', strtotime($m->scheduled_at));
-                $initialNotifs[] = [
-                    'user_id' => $studentId,
-                    'type' => 'meeting',
-                    'message' => "{$m->title} meeting scheduled for {$schedDate}",
-                    'is_read' => false,
-                    'created_at' => Carbon::now()->subHours(2),
-                    'updated_at' => Carbon::now()->subHours(2),
-                ];
-            }
-
-            // 2. Student work logs
-            $workLogs = DB::table('student_work_logs')
-                ->join('project_student', 'project_student.id', '=', 'student_work_logs.project_student_id')
-                ->where('project_student.student_id', $studentId)
-                ->orderBy('student_work_logs.created_at', 'desc')
-                ->limit(2)
-                ->select('student_work_logs.work_date')
-                ->get();
-
-            foreach ($workLogs as $wl) {
-                $logDate = date('M d', strtotime($wl->work_date));
-                $initialNotifs[] = [
-                    'user_id' => $studentId,
-                    'type' => 'work_log',
-                    'message' => "Daily Work Log for {$logDate} successfully submitted",
-                    'is_read' => false,
-                    'created_at' => Carbon::now()->subDays(1),
-                    'updated_at' => Carbon::now()->subDays(1),
-                ];
-            }
-
-            // 3. GitHub repository links for assigned projects
-            $projectIds = DB::table('project_student')
-                ->where('student_id', $studentId)
-                ->pluck('project_id');
-
-            $repos = DB::table('github_repositories')
-                ->join('projects', 'projects.id', '=', 'github_repositories.project_id')
-                ->whereIn('github_repositories.project_id', $projectIds)
-                ->select('projects.title')
-                ->limit(2)
-                ->get();
-
-            foreach ($repos as $r) {
-                $initialNotifs[] = [
-                    'user_id' => $studentId,
-                    'type' => 'github',
-                    'message' => "GitHub repository URL updated for {$r->title}",
-                    'is_read' => false,
-                    'created_at' => Carbon::now()->subDays(2),
-                    'updated_at' => Carbon::now()->subDays(2),
-                ];
-            }
-
-            if (!empty($initialNotifs)) {
-                DB::table('notifications')->insert($initialNotifs);
-                $notifs = DB::table('notifications')
-                    ->where('user_id', $studentId)
-                    ->orderBy('created_at', 'desc')
-                    ->limit(20)
-                    ->get();
-            }
-        }
-
         $formatted = $notifs->map(function ($n) {
             $created = Carbon::parse($n->created_at);
             $projectName = null;
-            if (!empty($n->project_id) && Schema::hasTable('projects')) {
+            if (!empty($n->project_id)) {
                 $projectName = DB::table('projects')->where('id', $n->project_id)->value('title');
             }
             $cat = 'General';
@@ -2022,9 +1892,7 @@ class StudentController extends Controller
             return response()->json(['error' => 'User not found'], 404);
         }
 
-        $profile = Schema::hasTable('student_profiles')
-            ? DB::table('student_profiles')->where('student_id', $studentId)->first()
-            : null;
+        $profile = DB::table('student_profiles')->where('student_id', $studentId)->first();
 
         $semesterNum = $profile->semester ?? 3;
         $suffix = 'th';
@@ -2038,17 +1906,15 @@ class StudentController extends Controller
 
         $hasDesignAccess = false;
         $designProfile = null;
-        if (Schema::hasTable('design_user_profiles')) {
-            $membership = DB::table('design_user_profiles')->where('user_id', $studentId)->first();
-            if ($membership && (bool)$membership->is_active) {
-                $hasDesignAccess = true;
-                $designProfile = [
-                    'division' => $membership->division,
-                    'skill_tags' => json_decode($membership->skill_tags ?? '[]', true),
-                    'weekly_capacity_hours' => $membership->weekly_capacity_hours,
-                    'is_active' => (bool)$membership->is_active
-                ];
-            }
+        $membership = DB::table('design_user_profiles')->where('user_id', $studentId)->first();
+        if ($membership && (bool)$membership->is_active) {
+            $hasDesignAccess = true;
+            $designProfile = [
+                'division' => $membership->division,
+                'skill_tags' => json_decode($membership->skill_tags ?? '[]', true),
+                'weekly_capacity_hours' => $membership->weekly_capacity_hours,
+                'is_active' => (bool)$membership->is_active
+            ];
         }
 
         return response()->json([
@@ -2535,6 +2401,10 @@ class StudentController extends Controller
             return response()->json(['error' => 'Task not found.'], 404);
         }
 
+        if ((int) $task->assigned_to !== (int) $studentId) {
+            return response()->json(['error' => 'Forbidden: You can only update tasks assigned to you.'], 403);
+        }
+
         $isStudentOnProject = DB::table('project_student')
             ->where('project_id', $task->project_id)
             ->where('student_id', $studentId)
@@ -2605,14 +2475,12 @@ class StudentController extends Controller
         ]);
 
         // Record audit log
-        if (Schema::hasTable('audit_logs')) {
-            DB::table('audit_logs')->insert([
-                'user_id' => $studentId,
-                'action' => 'Password Changed',
-                'description' => "Student {$user->name} changed their account password.",
-                'created_at' => now(),
-            ]);
-        }
+        DB::table('audit_logs')->insert([
+            'user_id' => $studentId,
+            'action' => 'Password Changed',
+            'description' => "Student {$user->name} changed their account password.",
+            'created_at' => now(),
+        ]);
 
         return response()->json([
             'message' => 'Password changed successfully! You can now use your new password.'
@@ -2627,6 +2495,15 @@ class StudentController extends Controller
         $studentId = $this->getStudentId($request);
         if (!$studentId) {
             return response()->json(['error' => 'Unauthorized'], 401);
+        }
+
+        $notification = DB::table('notifications')->where('id', $id)->first();
+        if (!$notification) {
+            return response()->json(['error' => 'Notification not found'], 404);
+        }
+
+        if ((int) $notification->user_id !== (int) $studentId) {
+            return response()->json(['error' => 'Forbidden: Cannot mark another user\'s notification as read'], 403);
         }
 
         DB::table('notifications')
@@ -2649,6 +2526,14 @@ class StudentController extends Controller
         if (!$studentId) {
             return response()->json(['error' => 'Unauthorized'], 401);
         }
+
+        DB::table('notifications')
+            ->where('user_id', $studentId)
+            ->where('is_read', 0)
+            ->update([
+                'is_read' => 1,
+                'updated_at' => now(),
+            ]);
 
         return response()->json(['success' => true, 'message' => 'All notifications marked as read']);
     }
@@ -2710,37 +2595,31 @@ class StudentController extends Controller
                 $isOverdue = (!$isCompleted && $date < $today);
 
                 // Fetch meeting notes from meeting_notes table
-                $notesRecord = null;
-                if (Schema::hasTable('meeting_notes')) {
-                    $notesRecord = DB::table('meeting_notes')
-                        ->leftJoin('users as uploader', 'uploader.id', '=', 'meeting_notes.uploaded_by')
-                        ->where('meeting_id', $m->id)
-                        ->select(
-                            'meeting_notes.id',
-                            'meeting_notes.minutes',
-                            'meeting_notes.important_decisions',
-                            'meeting_notes.uploaded_on',
-                            'uploader.name as uploaded_by_name'
-                        )
-                        ->latest('meeting_notes.id')
-                        ->first();
-                }
+                $notesRecord = DB::table('meeting_notes')
+                    ->leftJoin('users as uploader', 'uploader.id', '=', 'meeting_notes.uploaded_by')
+                    ->where('meeting_id', $m->id)
+                    ->select(
+                        'meeting_notes.id',
+                        'meeting_notes.minutes',
+                        'meeting_notes.important_decisions',
+                        'meeting_notes.uploaded_on',
+                        'uploader.name as uploaded_by_name'
+                    )
+                    ->latest('meeting_notes.id')
+                    ->first();
 
                 // Fetch meeting participants from meeting_participants table
-                $participants = [];
-                if (Schema::hasTable('meeting_participants')) {
-                    $participants = DB::table('meeting_participants')
-                        ->join('users', 'users.id', '=', 'meeting_participants.user_id')
-                        ->where('meeting_participants.meeting_id', $m->id)
-                        ->select(
-                            'users.id as user_id',
-                            'users.name',
-                            'users.email',
-                            'users.role',
-                            'meeting_participants.attendance_status'
-                        )
-                        ->get();
-                }
+                $participants = DB::table('meeting_participants')
+                    ->join('users', 'users.id', '=', 'meeting_participants.user_id')
+                    ->where('meeting_participants.meeting_id', $m->id)
+                    ->select(
+                        'users.id as user_id',
+                        'users.name',
+                        'users.email',
+                        'users.role',
+                        'meeting_participants.attendance_status'
+                    )
+                    ->get();
 
                 $events[] = [
                     'id' => 'meet-' . $m->id,
@@ -2903,71 +2782,67 @@ class StudentController extends Controller
 
 
         // 6. Progress Reports submitted & daily/weekly activity
-        if (Schema::hasTable('student_reports')) {
-            $reports = DB::table('student_reports')
-                ->leftJoin('projects', 'projects.id', '=', 'student_reports.project_id')
-                ->where('student_reports.student_id', $studentId)
-                ->whereNotNull('student_reports.report_date')
-                ->select('student_reports.*', 'projects.title as project_title')
-                ->get();
+        $reports = DB::table('student_reports')
+            ->leftJoin('projects', 'projects.id', '=', 'student_reports.project_id')
+            ->where('student_reports.student_id', $studentId)
+            ->whereNotNull('student_reports.report_date')
+            ->select('student_reports.*', 'projects.title as project_title')
+            ->get();
 
-            foreach ($reports as $r) {
-                if (!$r->report_date) continue;
-                $rDate = Carbon::parse($r->report_date)->toDateString();
-                $rawStatus = strtolower($r->approval_status ?: 'pending');
-                $isCompleted = ($rawStatus === 'approved');
+        foreach ($reports as $r) {
+            if (!$r->report_date) continue;
+            $rDate = Carbon::parse($r->report_date)->toDateString();
+            $rawStatus = strtolower($r->approval_status ?: 'pending');
+            $isCompleted = ($rawStatus === 'approved');
 
-                $events[] = [
-                    'id' => 'rep-' . $r->id,
-                    'source_id' => $r->id,
-                    'category' => 'report',
-                    'category_label' => ucfirst($r->report_type ?: 'Daily') . ' Report Submission',
-                    'title' => ucfirst($r->report_type ?: 'Daily') . ' Report: ' . ($r->project_title ?: 'Project Task'),
-                    'description' => $r->work_done ?: 'Progress report submitted for supervisor review.',
-                    'project' => $r->project_title ?: 'Academic Project',
-                    'projectId' => $r->project_id,
-                    'date' => $rDate,
-                    'time' => $r->submitted_at ? Carbon::parse($r->submitted_at)->format('h:i A') : '05:00 PM',
-                    'status' => ucfirst($rawStatus),
-                    'raw_status' => $rawStatus,
-                    'is_completed' => $isCompleted,
-                    'is_overdue' => false,
-                    'is_upcoming' => false,
-                    'feedback' => $r->feedback,
-                    'badge_color' => 'emerald'
-                ];
-            }
+            $events[] = [
+                'id' => 'rep-' . $r->id,
+                'source_id' => $r->id,
+                'category' => 'report',
+                'category_label' => ucfirst($r->report_type ?: 'Daily') . ' Report Submission',
+                'title' => ucfirst($r->report_type ?: 'Daily') . ' Report: ' . ($r->project_title ?: 'Project Task'),
+                'description' => $r->work_done ?: 'Progress report submitted for supervisor review.',
+                'project' => $r->project_title ?: 'Academic Project',
+                'projectId' => $r->project_id,
+                'date' => $rDate,
+                'time' => $r->submitted_at ? Carbon::parse($r->submitted_at)->format('h:i A') : '05:00 PM',
+                'status' => ucfirst($rawStatus),
+                'raw_status' => $rawStatus,
+                'is_completed' => $isCompleted,
+                'is_overdue' => false,
+                'is_upcoming' => false,
+                'feedback' => $r->feedback,
+                'badge_color' => 'emerald'
+            ];
         }
 
         // 7. Important Announcements & Scheduled Academic Activities
-        if (Schema::hasTable('notifications')) {
-            $notifs = DB::table('notifications')
-                ->where('user_id', $studentId)
-                ->whereIn('type', ['announcement', 'academic_event', 'evaluation', 'deadline_reminder', 'security', 'meeting'])
-                ->orderBy('created_at', 'desc')
-                ->limit(15)
-                ->get();
+        $notifs = DB::table('notifications')
+            ->where('user_id', $studentId)
+            ->whereIn('type', ['announcement', 'academic_event', 'evaluation', 'deadline_reminder', 'security', 'meeting'])
+            ->orderBy('created_at', 'desc')
+            ->limit(15)
+            ->get();
 
-            foreach ($notifs as $n) {
-                $nDate = Carbon::parse($n->created_at)->toDateString();
-                $events[] = [
-                    'id' => 'notif-' . $n->id,
-                    'source_id' => $n->id,
-                    'category' => 'announcement',
-                    'category_label' => 'Academic Announcement',
-                    'title' => 'Announcement: ' . mb_strimwidth($n->message, 0, 45, '...'),
-                    'description' => $n->message,
-                    'project' => 'RLabZ Academic ERP',
-                    'date' => $nDate,
-                    'time' => Carbon::parse($n->created_at)->format('h:i A'),
-                    'status' => $n->is_read ? 'Acknowledged' : 'Active',
-                    'raw_status' => $n->is_read ? 'read' : 'unread',
-                    'is_completed' => (bool)$n->is_read,
-                    'is_overdue' => false,
-                    'is_upcoming' => ($nDate >= $today),
-                    'badge_color' => 'cyan'
-                ];
-            }
+        foreach ($notifs as $n) {
+            $nDate = Carbon::parse($n->created_at)->toDateString();
+            $events[] = [
+                'id' => 'notif-' . $n->id,
+                'source_id' => $n->id,
+                'category' => 'announcement',
+                'category_label' => 'Academic Announcement',
+                'title' => 'Announcement: ' . mb_strimwidth($n->message, 0, 45, '...'),
+                'description' => $n->message,
+                'project' => 'RLabZ Academic ERP',
+                'date' => $nDate,
+                'time' => Carbon::parse($n->created_at)->format('h:i A'),
+                'status' => $n->is_read ? 'Acknowledged' : 'Active',
+                'raw_status' => $n->is_read ? 'read' : 'unread',
+                'is_completed' => (bool)$n->is_read,
+                'is_overdue' => false,
+                'is_upcoming' => ($nDate >= $today),
+                'badge_color' => 'cyan'
+            ];
         }
 
         // Sort events by date ascending, then time
@@ -2985,9 +2860,6 @@ class StudentController extends Controller
      */
     protected function hasActiveDesignMembership(int $studentId): bool
     {
-        if (!Schema::hasTable('design_user_profiles')) {
-            return false;
-        }
         $membership = DB::table('design_user_profiles')->where('user_id', $studentId)->first();
         return $membership && (bool)$membership->is_active;
     }
@@ -3008,21 +2880,6 @@ class StudentController extends Controller
                 'has_design_access' => false,
                 'message' => 'No active Design team membership found. Please contact the Design Head to join the team.'
             ], 403);
-        }
-
-        if (!Schema::hasTable('design_tickets')) {
-            return response()->json([
-                'status' => 'success',
-                'has_design_access' => true,
-                'kpis' => [
-                    'my_open' => 0,
-                    'in_progress' => 0,
-                    'submitted' => 0,
-                    'revision' => 0,
-                    'upcoming_deadlines' => 0,
-                    'overdue' => 0
-                ]
-            ]);
         }
 
         $allTickets = DB::table('design_tickets')
@@ -3071,6 +2928,35 @@ class StudentController extends Controller
      * Retrieve Design tickets assigned to the authenticated student
      * Enforces student-level access scoping, status/priority filtering, search, sorting and pagination
      */
+    /**
+     * Normalize ERP/external/general project linkage metadata for a student design ticket.
+     */
+    private function enrichDesignTicketProjectMetadata(object $item, array $assignedProjectIds, bool $canViewAssignedProjects): object
+    {
+        $fields = is_array($item->type_specific_fields ?? null)
+            ? $item->type_specific_fields
+            : (json_decode($item->type_specific_fields ?? '{}', true) ?: []);
+
+        if (!empty($item->project_id) && !empty($item->project_title)) {
+            $relationType = 'erp';
+        } elseif (($fields['project_relation_type'] ?? null) === 'external' || !empty($fields['external_project_name'])) {
+            $relationType = 'external';
+        } elseif (($fields['project_relation_type'] ?? null) === 'general' || !empty($fields['project_relation_notes'])) {
+            $relationType = 'general';
+        } else {
+            $relationType = 'none';
+        }
+
+        $item->project_relation_type = $relationType;
+        $item->external_project_name = $relationType === 'external' ? ($fields['external_project_name'] ?? null) : null;
+        $item->project_relation_notes = $relationType === 'general' ? ($fields['project_relation_notes'] ?? null) : null;
+        $item->can_view_project = $relationType === 'erp'
+            && $canViewAssignedProjects
+            && in_array((int) $item->project_id, $assignedProjectIds, true);
+
+        return $item;
+    }
+
     public function getDesignTickets(Request $request)
     {
         $studentId = $this->getStudentId($request);
@@ -3085,15 +2971,6 @@ class StudentController extends Controller
                 'message' => 'No active Design team membership found.',
                 'data' => []
             ], 403);
-        }
-
-        if (!Schema::hasTable('design_tickets')) {
-            return response()->json([
-                'status' => 'success',
-                'has_design_access' => true,
-                'data' => [],
-                'pagination' => ['total' => 0, 'current_page' => 1, 'per_page' => 10, 'last_page' => 1]
-            ]);
         }
 
         $query = DB::table('design_tickets')
@@ -3116,10 +2993,13 @@ class StudentController extends Controller
                 'design_tickets.estimated_hours',
                 'design_tickets.actual_hours_logged',
                 'design_tickets.revision_count',
+                'design_tickets.project_id',
+                'design_tickets.type_specific_fields',
                 'design_tickets.created_at',
                 'requesters.name as requester_name',
                 'requesters.email as requester_email',
                 'projects.title as project_title',
+                'projects.client_name as project_client_name',
                 'design_versions.version_number as current_version_number',
                 'design_versions.file_url as current_preview_url'
             );
@@ -3159,10 +3039,29 @@ class StudentController extends Controller
         $perPage = max(1, min(50, (int)$request->input('per_page', 10)));
         $paginator = $query->paginate($perPage);
 
+        $assignedProjectIds = DB::table('project_student')
+            ->where('student_id', $studentId)
+            ->pluck('project_id')
+            ->map(fn ($pid) => (int) $pid)
+            ->all();
+        $user = $request->user() ?? $request->attributes->get('auth_user');
+        $canViewAssignedProjects = $user && (
+            $user->hasPermission('project.view_assigned')
+            || $user->hasPermission('view-projects')
+            || $user->hasPermission('project.view_global')
+            || $user->hasPermission('system.admin')
+        );
+
+        $items = collect($paginator->items())->map(function ($item) use ($assignedProjectIds, $canViewAssignedProjects) {
+            $this->enrichDesignTicketProjectMetadata($item, $assignedProjectIds, $canViewAssignedProjects);
+            unset($item->type_specific_fields);
+            return $item;
+        })->all();
+
         return response()->json([
             'status' => 'success',
             'has_design_access' => true,
-            'data' => $paginator->items(),
+            'data' => $items,
             'pagination' => [
                 'total' => $paginator->total(),
                 'current_page' => $paginator->currentPage(),
@@ -3188,6 +3087,7 @@ class StudentController extends Controller
 
         $ticket = DB::table('design_tickets')
             ->leftJoin('users as requesters', 'design_tickets.requester_id', '=', 'requesters.id')
+            ->leftJoin('users as assignees', 'design_tickets.assigned_to', '=', 'assignees.id')
             ->leftJoin('projects', 'design_tickets.project_id', '=', 'projects.id')
             ->where('design_tickets.id', $id)
             ->where('design_tickets.assigned_to', $studentId)
@@ -3195,7 +3095,9 @@ class StudentController extends Controller
                 'design_tickets.*',
                 'requesters.name as requester_name',
                 'requesters.email as requester_email',
-                'projects.title as project_title'
+                'assignees.name as assigned_to_name',
+                'projects.title as project_title',
+                'projects.client_name as project_client_name'
             )
             ->first();
 
@@ -3207,6 +3109,20 @@ class StudentController extends Controller
         $ticket->type_specific_fields = json_decode($ticket->type_specific_fields ?? '{}', true);
         $ticket->attachments = json_decode($ticket->attachments ?? '[]', true);
         $ticket->collaborators = json_decode($ticket->collaborators ?? '[]', true);
+
+        $assignedProjectIds = DB::table('project_student')
+            ->where('student_id', $studentId)
+            ->pluck('project_id')
+            ->map(fn ($pid) => (int) $pid)
+            ->all();
+        $user = $request->user() ?? $request->attributes->get('auth_user');
+        $canViewAssignedProjects = $user && (
+            $user->hasPermission('project.view_assigned')
+            || $user->hasPermission('view-projects')
+            || $user->hasPermission('project.view_global')
+            || $user->hasPermission('system.admin')
+        );
+        $this->enrichDesignTicketProjectMetadata($ticket, $assignedProjectIds, $canViewAssignedProjects);
 
         // Fetch Versions
         $versions = DB::table('design_versions')
@@ -3230,7 +3146,7 @@ class StudentController extends Controller
 
         // Fetch brand kit guidelines if applicable
         $brandKit = null;
-        if (Schema::hasTable('design_brand_kits') && !empty($ticket->brand_kit_name)) {
+        if (!empty($ticket->brand_kit_name)) {
             $brandKit = DB::table('design_brand_kits')
                 ->where('name', $ticket->brand_kit_name)
                 ->orWhere('name', 'like', "%{$ticket->brand_kit_name}%")
@@ -3248,19 +3164,25 @@ class StudentController extends Controller
         }
 
         // Fetch audit history if available
-        $history = [];
-        if (Schema::hasTable('design_audit_logs')) {
-            $history = DB::table('design_audit_logs')
-                ->leftJoin('users', 'design_audit_logs.user_id', '=', 'users.id')
-                ->where('design_audit_logs.ticket_id', $id)
-                ->select(
-                    'design_audit_logs.*',
-                    'users.name as actor_name',
-                    'users.role as actor_role'
-                )
-                ->orderBy('design_audit_logs.created_at', 'desc')
-                ->get();
-        }
+        $history = DB::table('design_audit_logs')
+            ->leftJoin('users', 'design_audit_logs.user_id', '=', 'users.id')
+            ->where('design_audit_logs.ticket_id', $id)
+            ->select(
+                'design_audit_logs.*',
+                'users.name as actor_name',
+                'users.role as actor_role'
+            )
+            ->orderBy('design_audit_logs.created_at', 'desc')
+            ->get();
+
+        // Fetch recorded work logs for this ticket (preserving historical actual_hours_logged baseline)
+        $workLogs = DB::table('design_work_logs')
+            ->leftJoin('users', 'design_work_logs.user_id', '=', 'users.id')
+            ->where('design_work_logs.ticket_id', $id)
+            ->select('design_work_logs.*', 'users.name as actor_name')
+            ->orderBy('design_work_logs.work_date', 'desc')
+            ->orderBy('design_work_logs.id', 'desc')
+            ->get();
 
         return response()->json([
             'status' => 'success',
@@ -3268,7 +3190,9 @@ class StudentController extends Controller
             'versions' => $versions,
             'comments' => $comments,
             'brand_kit' => $brandKit,
+            'brandKit' => $brandKit,
             'history' => $history,
+            'workLogs' => $workLogs,
         ]);
     }
 
@@ -3311,18 +3235,16 @@ class StudentController extends Controller
         ]);
 
         // Audit Log
-        if (Schema::hasTable('design_audit_logs')) {
-            DB::table('design_audit_logs')->insert([
-                'ticket_id' => $id,
-                'user_id' => $studentId,
-                'action' => 'status_update',
-                'previous_value' => $ticket->status,
-                'new_value' => $newStatus,
-                'reason' => $validated['note'] ?? 'Status updated by designer',
-                'created_at' => now(),
-                'updated_at' => now()
-            ]);
-        }
+        DB::table('design_audit_logs')->insert([
+            'ticket_id' => $id,
+            'user_id' => $studentId,
+            'action' => 'status_update',
+            'previous_value' => $ticket->status,
+            'new_value' => $newStatus,
+            'reason' => $validated['note'] ?? 'Status updated by designer',
+            'created_at' => now(),
+            'updated_at' => now()
+        ]);
 
         return response()->json([
             'status' => 'success',
@@ -3380,7 +3302,7 @@ class StudentController extends Controller
             else $fileType = 'archive';
 
             $path = $uploaded->store('design_deliverables', 'public');
-            $fileUrl = Storage::disk('public')->url($path);
+            $fileUrl = '/storage/' . ltrim($path, '/');
         } elseif (!empty($fileUrl)) {
             if (!filter_var($fileUrl, FILTER_VALIDATE_URL) && !str_starts_with($fileUrl, '/')) {
                 return response()->json(['error' => 'A valid deliverable file or URL is required.'], 422);
@@ -3422,16 +3344,35 @@ class StudentController extends Controller
         ]);
 
         // Audit Log
-        if (Schema::hasTable('design_audit_logs')) {
-            DB::table('design_audit_logs')->insert([
-                'ticket_id' => $id,
-                'user_id' => $studentId,
-                'action' => 'version_upload',
-                'previous_value' => "V{$lastVer}",
-                'new_value' => "V{$nextVer}",
-                'reason' => $request->input('change_notes'),
+        DB::table('design_audit_logs')->insert([
+            'ticket_id' => $id,
+            'user_id' => $studentId,
+            'action' => 'version_upload',
+            'previous_value' => "V{$lastVer}",
+            'new_value' => "V{$nextVer}",
+            'reason' => $request->input('change_notes'),
+            'created_at' => now(),
+            'updated_at' => now()
+        ]);
+
+        // Notify Design Head(s) and Requester about submitted deliverable
+        $studentName = DB::table('users')->where('id', $studentId)->value('name') ?: 'Student Designer';
+        $designHeadIds = DB::table('users')->where('role', 'design_head')->pluck('id')->toArray();
+        $notifyIds = array_unique(array_filter(array_merge(
+            $designHeadIds,
+            [$ticket->requester_id ?? null]
+        ), fn ($uid) => $uid && (int)$uid !== (int)$studentId));
+
+        foreach ($notifyIds as $uid) {
+            DB::table('notifications')->insert([
+                'user_id' => $uid,
+                'project_id' => $ticket->project_id ?? null,
+                'type' => 'design',
+                'urgency' => 'high',
+                'message' => "Deliverable Submitted ({$ticket->ticket_number}): {$studentName} uploaded V{$nextVer} for \"{$ticket->title}\".",
+                'is_read' => 0,
                 'created_at' => now(),
-                'updated_at' => now()
+                'updated_at' => now(),
             ]);
         }
 
@@ -3509,6 +3450,10 @@ class StudentController extends Controller
             return response()->json(['error' => 'Unauthorized'], 401);
         }
 
+        if (!$this->hasActiveDesignMembership((int) $studentId)) {
+            return response()->json(['error' => 'Forbidden: Active Design membership required'], 403);
+        }
+
         $ticket = DB::table('design_tickets')
             ->where('id', $ticketId)
             ->where('assigned_to', $studentId)
@@ -3518,7 +3463,7 @@ class StudentController extends Controller
             return response()->json(['error' => 'Ticket not found or unauthorized.'], 404);
         }
 
-        DB::table('design_comments')
+        $updated = DB::table('design_comments')
             ->where('id', $commentId)
             ->where('ticket_id', $ticketId)
             ->update([
@@ -3526,6 +3471,10 @@ class StudentController extends Controller
                 'resolved_by' => $studentId,
                 'resolved_at' => now()
             ]);
+
+        if (!$updated) {
+            return response()->json(['error' => 'Comment not found'], 404);
+        }
 
         return response()->json([
             'status' => 'success',
@@ -3538,6 +3487,24 @@ class StudentController extends Controller
         $studentId = $this->getStudentId($request);
         if (!$studentId) {
             return response()->json(['error' => 'Unauthorized'], 401);
+        }
+
+        if (!$this->hasActiveDesignMembership((int) $studentId)) {
+            return response()->json(['error' => 'Forbidden: Active Design membership required'], 403);
+        }
+
+        $comment = DB::table('design_comments')
+            ->join('design_tickets', 'design_tickets.id', '=', 'design_comments.ticket_id')
+            ->where('design_comments.id', $commentId)
+            ->select('design_comments.id', 'design_tickets.assigned_to')
+            ->first();
+
+        if (!$comment) {
+            return response()->json(['error' => 'Comment not found'], 404);
+        }
+
+        if ((int) $comment->assigned_to !== (int) $studentId) {
+            return response()->json(['error' => 'Forbidden: You can only resolve comments on tickets assigned to you.'], 403);
         }
 
         DB::table('design_comments')
@@ -3581,24 +3548,40 @@ class StudentController extends Controller
         }
 
         $hours = (float)$rawHours;
+        $reason = is_string($rawNotes) && trim($rawNotes) !== ''
+            ? trim($rawNotes)
+            : "Logged {$hours}h of creative design work";
 
-        DB::table('design_tickets')->where('id', $id)->update([
-            'actual_hours_logged' => DB::raw("actual_hours_logged + {$hours}"),
-            'updated_at' => now()
-        ]);
+        DB::transaction(function () use ($id, $hours, $studentId, $ticket, $reason) {
+            DB::table('design_tickets')->where('id', $id)->update([
+                'actual_hours_logged' => DB::raw("actual_hours_logged + {$hours}"),
+                'updated_at' => now()
+            ]);
 
-        if (Schema::hasTable('design_audit_logs')) {
+            DB::table('design_work_logs')->insert([
+                'ticket_id' => $id,
+                'user_id' => $studentId,
+                'work_date' => now()->toDateString(),
+                'hours_worked' => $hours,
+                'notes' => $reason,
+                'approval_status' => 'approved',
+                'approved_by' => $studentId,
+                'approved_at' => now(),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
             DB::table('design_audit_logs')->insert([
                 'ticket_id' => $id,
                 'user_id' => $studentId,
                 'action' => 'time_logged',
                 'previous_value' => (string)$ticket->actual_hours_logged,
                 'new_value' => (string)($ticket->actual_hours_logged + $hours),
-                'reason' => $validated['notes'] ?? "Logged {$hours}h of creative design work",
+                'reason' => $reason,
                 'created_at' => now(),
                 'updated_at' => now()
             ]);
-        }
+        });
 
         return response()->json([
             'status' => 'success',

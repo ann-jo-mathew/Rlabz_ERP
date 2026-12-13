@@ -3,7 +3,7 @@
 use Illuminate\Support\Facades\Route;
 use Modules\Faculty\Http\Controllers\FacultyController;
 
-Route::prefix('faculty')->group(function () {
+Route::prefix('faculty')->middleware(['auth.jwt'])->group(function () {
     Route::get('/dashboard', [FacultyController::class, 'getDashboardData']);
     Route::get('/profile', [FacultyController::class, 'getProfile']);
     Route::put('/profile', [FacultyController::class, 'updateProfile']);
