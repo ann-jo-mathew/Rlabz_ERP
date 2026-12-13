@@ -21,6 +21,10 @@ class FinanceAuthorizationTest extends TestCase
         '/api/finance/student-hourly-rate',
         '/api/finance/student-hourly-rate/history',
         '/api/finance/ssl-renewal-history',
+        '/api/finance/design-budget',
+        '/api/finance/design-rates',
+        '/api/finance/design-payments',
+        '/api/finance/design-tickets',
     ];
 
     private const WRITE_ENDPOINTS = [
@@ -31,7 +35,8 @@ class FinanceAuthorizationTest extends TestCase
         '/api/finance/faculty-payments',
         '/api/finance/hosting-charges',
         '/api/finance/maintenance-charges',
-        '/api/finance/marketing-expenses',
+        '/api/finance/design-rates',
+        '/api/finance/design-payments',
         '/api/finance/invoices',
         '/api/finance/student-hourly-rate',
         '/api/finance/hosting-charges/1/renew',
@@ -297,6 +302,36 @@ class FinanceAuthorizationTest extends TestCase
         ]);
         $response = $middleware->handle($request, fn () => response()->json(['ok' => true]), 'read');
         $this->assertEquals(403, $response->getStatusCode());
+    }
+
+    public function test_external_design_invoice_creation_enforces_finance_write_rbac(): void
+    {
+        $payload = [
+            'billing_type'         => 'external_design',
+            'external_client_name' => 'External Client Test',
+            'invoice_number'       => 'INV-EXT-TEST-' . uniqid(),
+            'invoice_date'         => date('Y-m-d'),
+            'items'                => [['description' => 'Poster Design', 'rate' => 1000, 'quantity' => 1]],
+        ];
+
+        foreach (['director', 'coordinator', 'developer', 'student', 'faculty', 'design_head'] as $role) {
+            $headers = ['Authorization' => 'Bearer ' . $this->tokens[$role]];
+            $this->withHeaders($headers)
+                ->postJson('/api/finance/invoices', $payload)
+                ->assertStatus(403);
+        }
+
+        foreach (['finance', 'admin'] as $role) {
+            $headers = ['Authorization' => 'Bearer ' . $this->tokens[$role]];
+            // Missing design_ticket_id triggers 422 validation (proving write authorization passed)
+            $response = $this->withHeaders($headers)->postJson('/api/finance/invoices', $payload);
+            $this->assertNotContains(
+                $response->status(),
+                [401, 403],
+                "{$role} must be authorized for external_design invoice creation, got {$response->status()}"
+            );
+            $this->assertEquals(422, $response->status());
+        }
     }
 
     public function test_unknown_middleware_mode_fails_closed(): void

@@ -5,6 +5,7 @@ namespace Database\Seeders;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 use Carbon\Carbon;
 
 /**
@@ -41,7 +42,9 @@ class RLabZProjectsSeeder extends Seeder
         DB::table('ssl_renewal_history')->delete();
         DB::table('hosting_charges')->delete();
         DB::table('maintenance_support_charges')->delete();
-        DB::table('marketing_expenses')->delete();
+        if (Schema::hasTable('marketing_expenses')) {
+            DB::table('marketing_expenses')->delete();
+        }
         DB::table('client_payments')->delete();
         DB::table('invoice_items')->delete();
         DB::table('invoices')->delete();
@@ -274,10 +277,14 @@ class RLabZProjectsSeeder extends Seeder
             $gstAmount    = round($subtotal * $gstPct / 100, 2);
             $totalAmount  = round($subtotal + $gstAmount, 2);
 
+            $designBudgetCol = Schema::hasColumn('project_finances', 'design_payroll_budget')
+                ? 'design_payroll_budget'
+                : 'marketing_budget';
+
             $pfId = DB::table('project_finances')->insertGetId([
                 'project_id'               => $projectId,
                 'total_development_amount' => $budget,
-                'marketing_budget'         => round($budget * 0.05, 2),
+                $designBudgetCol           => round($budget * 0.05, 2),
                 'overhead_budget'          => round($budget * 0.10, 2),
                 'estimated_cost'           => $budget,
                 'subtotal'                 => $subtotal,
