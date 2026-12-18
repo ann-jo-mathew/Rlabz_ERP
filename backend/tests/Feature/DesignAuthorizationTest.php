@@ -793,4 +793,250 @@ class DesignAuthorizationTest extends TestCase
             DB::table('projects')->where('id', $projectId)->delete();
         }
     }
+
+    public function test_user_wise_reporting_workload_and_scoped_designer_visibility(): void
+    {
+        [$designerAId, $designerAToken] = $this->createUserAndLogin('student', json_encode(['view-design']));
+        [$designerBId] = $this->createUserAndLogin('student', json_encode(['view-design']));
+        $headId = $this->userIds['design_head'];
+        $headToken = $this->tokens['design_head'];
+
+        DB::table('design_user_profiles')->insert([
+            [
+                'user_id' => $designerAId,
+                'weekly_capacity_hours' => 15,
+                'skill_tags' => json_encode(['poster']),
+                'is_active' => 1,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ],
+            [
+                'user_id' => $designerBId,
+                'weekly_capacity_hours' => 20,
+                'skill_tags' => json_encode(['UI']),
+                'is_active' => 1,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ],
+        ]);
+
+        $ticketIds = [];
+        try {
+            $t1 = DB::table('design_tickets')->insertGetId([
+                'ticket_number' => 'DSN-USR-' . random_int(1000, 9999),
+                'title' => 'Designer A Overdue Job',
+                'work_type' => 'poster',
+                'requesting_division' => 'Engineering',
+                'required_by' => now()->subDays(2),
+                'committed_delivery_date' => now()->subDays(1),
+                'requester_id' => $headId,
+                'assigned_to' => $designerAId,
+                'status' => 'In Progress',
+                'priority' => 'urgent',
+                'estimated_hours' => 6.0,
+                'actual_hours_logged' => 3.5,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            $t2 = DB::table('design_tickets')->insertGetId([
+                'ticket_number' => 'DSN-USR-' . random_int(1000, 9999),
+                'title' => 'Designer B Completed Job',
+                'work_type' => 'social_creative',
+                'requesting_division' => 'Marketing',
+                'required_by' => now()->addDays(18),
+                'committed_delivery_date' => now()->addDays(20),
+                'requester_id' => $headId,
+                'assigned_to' => $designerBId,
+                'status' => 'Approved',
+                'priority' => 'normal',
+                'estimated_hours' => 4.0,
+                'actual_hours_logged' => 4.5,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            $ticketIds = [$t1, $t2];
+
+            // 1. Design Head gets user-wise report and can filter by individual designer
+            $repRes = $this->withHeaders(['Authorization' => 'Bearer ' . $headToken])
+                ->getJson("/api/design/reports?assigned_to={$designerAId}")
+                ->assertStatus(200);
+            $byUser = collect($repRes->json('byUser'));
+            $rowA = $byUser->firstWhere('user_id', $designerAId);
+            $this->assertNotNull($rowA);
+            $this->assertEquals(1, $rowA['total_requests']);
+            $this->assertEquals(1, $rowA['pending_requests']);
+            $this->assertEquals(1, $rowA['overdue_requests']);
+            $this->assertEquals(6.0, (float) $rowA['estimated_hours']);
+            $this->assertEquals(3.5, (float) $rowA['actual_logged_hours']);
+            $this->assertNull($byUser->firstWhere('user_id', $designerBId));
+
+            // 2. Non-head designer cannot query another designer's report
+            $this->withHeaders(['Authorization' => 'Bearer ' . $designerAToken])
+                ->getJson("/api/design/reports?assigned_to={$designerBId}")
+                ->assertStatus(403);
+
+            // 3. Design Head sees assigned_requests & workload details; non-head only sees own assigned_requests
+            $headUsers = collect($this->withHeaders(['Authorization' => 'Bearer ' . $headToken])->getJson('/api/design/users')->assertStatus(200)->json('data'));
+            $headRowB = $headUsers->firstWhere('id', $designerBId);
+            $this->assertCount(1, $headRowB['assigned_requests']);
+
+            $desAUsers = collect($this->withHeaders(['Authorization' => 'Bearer ' . $designerAToken])->getJson('/api/design/users')->assertStatus(200)->json('data'));
+            $desARowB = $desAUsers->firstWhere('id', $designerBId);
+            $this->assertEmpty($desARowB['assigned_requests']);
+
+            $headCap = collect($this->withHeaders(['Authorization' => 'Bearer ' . $headToken])->getJson('/api/design/team-capacity')->assertStatus(200)->json('team'));
+            $capA = $headCap->firstWhere('user_id', $designerAId);
+            $this->assertEquals(1, $capA['overdue_count']);
+            $this->assertEquals(9.0, (float) $capA['available_capacity_hours']);
+
+            // 4. Calendar supports >14 days (e.g. 30 days)
+            $cal30 = $this->withHeaders(['Authorization' => 'Bearer ' . $headToken])
+                ->getJson('/api/design/schedule/calendar?days=30')
+                ->assertStatus(200);
+            $this->assertEquals(30, $cal30->json('days'));
+        } finally {
+            if (!empty($ticketIds)) {
+                DB::table('design_tickets')->whereIn('id', $ticketIds)->delete();
+            }
+            DB::table('design_user_profiles')->whereIn('user_id', [$designerAId, $designerBId])->delete();
+        }
+    }
+
+    public function test_pending_approvals_queue_versions_transitions_and_authorization(): void
+    {
+        [$designer1Id, $designer1Token] = $this->createUserAndLogin('student', json_encode(['view-design']));
+        [$designer2Id] = $this->createUserAndLogin('student', json_encode(['view-design']));
+        $headId = $this->userIds['design_head'];
+        $headToken = $this->tokens['design_head'];
+
+        $projectId = DB::table('projects')->insertGetId([
+            'title' => 'Approval Queue ERP Project',
+            'client_name' => 'RLabZ Internal',
+            'status' => 'in_progress',
+            'created_by' => $headId,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $ticketIds = [];
+        try {
+            $t1 = DB::table('design_tickets')->insertGetId([
+                'ticket_number' => 'DSN-APQ-' . random_int(1000, 9999),
+                'title' => 'ERP Poster Pending Approval',
+                'work_type' => 'poster',
+                'requesting_division' => 'Engineering',
+                'project_id' => $projectId,
+                'required_by' => now()->addDays(5),
+                'requester_id' => $headId,
+                'assigned_to' => $designer1Id,
+                'status' => 'Submitted',
+                'priority' => 'urgent',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            $t2 = DB::table('design_tickets')->insertGetId([
+                'ticket_number' => 'DSN-APQ-' . random_int(1000, 9999),
+                'title' => 'Standalone Banner In Review',
+                'work_type' => 'social_creative',
+                'requesting_division' => 'Marketing',
+                'project_id' => null,
+                'required_by' => now()->addDays(6),
+                'requester_id' => $headId,
+                'assigned_to' => $designer2Id,
+                'status' => 'In Review',
+                'priority' => 'high',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            $ticketIds = [$t1, $t2];
+
+            // Multiple versions on t1 (V1 superseded, V2 current)
+            DB::table('design_versions')->insert([
+                'ticket_id' => $t1,
+                'version_number' => 1,
+                'uploader_id' => $designer1Id,
+                'file_url' => 'https://example.com/t1-v1.png',
+                'file_name' => 't1-v1.png',
+                'file_type' => 'image',
+                'is_current' => false,
+                'is_approved' => false,
+                'created_at' => now()->subDay(),
+                'updated_at' => now()->subDay(),
+            ]);
+            $v2Id = DB::table('design_versions')->insertGetId([
+                'ticket_id' => $t1,
+                'version_number' => 2,
+                'uploader_id' => $designer1Id,
+                'file_url' => 'https://example.com/t1-v2.png',
+                'file_name' => 't1-v2.png',
+                'file_type' => 'image',
+                'is_current' => true,
+                'is_approved' => false,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            $t2V1Id = DB::table('design_versions')->insertGetId([
+                'ticket_id' => $t2,
+                'version_number' => 1,
+                'uploader_id' => $designer2Id,
+                'file_url' => 'https://example.com/t2-v1.png',
+                'file_name' => 't2-v1.png',
+                'file_type' => 'image',
+                'is_current' => true,
+                'is_approved' => false,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            DB::table('design_tickets')->where('id', $t1)->update(['current_version_id' => $v2Id]);
+            DB::table('design_tickets')->where('id', $t2)->update(['current_version_id' => $t2V1Id]);
+
+            // 1. Tickets endpoint returns accurate version number, submission date, designer, and project linkage
+            $list = collect($this->withHeaders(['Authorization' => 'Bearer ' . $headToken])
+                ->getJson('/api/design/tickets')
+                ->assertStatus(200)
+                ->json('data'));
+
+            $row1 = $list->firstWhere('id', $t1);
+            $row2 = $list->firstWhere('id', $t2);
+            $this->assertEquals(2, (int) $row1['current_version_number']);
+            $this->assertEquals(2, (int) $row1['versions_count']);
+            $this->assertNotEmpty($row1['current_version_submitted_at']);
+            $this->assertEquals('Approval Queue ERP Project', $row1['project_title']);
+            $this->assertEquals(1, (int) $row2['current_version_number']);
+            $this->assertEquals('none', $row2['project_relation_type']);
+
+            // 2. Non-Design Head (student) cannot approve or reject deliverables
+            $this->withHeaders(['Authorization' => 'Bearer ' . $designer1Token])
+                ->postJson("/api/design/tickets/{$t1}/approve")
+                ->assertStatus(403);
+            $this->withHeaders(['Authorization' => 'Bearer ' . $designer1Token])
+                ->postJson("/api/design/tickets/{$t2}/reject", ['rejection_reason' => 'Unauthorized reject'])
+                ->assertStatus(403);
+
+            // 3. Approve t1 -> leaves Submitted/In Review queue; Reject t2 -> Revision -> leaves Submitted/In Review queue
+            $this->withHeaders(['Authorization' => 'Bearer ' . $headToken])
+                ->postJson("/api/design/tickets/{$t1}/approve")
+                ->assertStatus(200);
+            $this->withHeaders(['Authorization' => 'Bearer ' . $headToken])
+                ->postJson("/api/design/tickets/{$t2}/reject", ['rejection_reason' => 'Adjust typography contrast'])
+                ->assertStatus(200);
+
+            $afterList = collect($this->withHeaders(['Authorization' => 'Bearer ' . $headToken])
+                ->getJson('/api/design/tickets')
+                ->assertStatus(200)
+                ->json('data'));
+            $pendingAfter = $afterList->filter(fn ($t) => in_array((int) $t['id'], $ticketIds, true) && in_array($t['status'], ['Submitted', 'In Review'], true));
+            $this->assertCount(0, $pendingAfter);
+        } finally {
+            if (!empty($ticketIds)) {
+                DB::table('design_assets')->whereIn('source_ticket_id', $ticketIds)->delete();
+                DB::table('design_audit_logs')->whereIn('ticket_id', $ticketIds)->delete();
+                DB::table('design_comments')->whereIn('ticket_id', $ticketIds)->delete();
+                DB::table('design_versions')->whereIn('ticket_id', $ticketIds)->delete();
+                DB::table('design_tickets')->whereIn('id', $ticketIds)->delete();
+            }
+            DB::table('projects')->where('id', $projectId)->delete();
+        }
+    }
 }

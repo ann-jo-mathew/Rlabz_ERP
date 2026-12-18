@@ -281,6 +281,7 @@ class DesignController extends Controller
                 'design_versions.file_name as current_version_file_name',
                 'design_versions.file_type as current_version_file_type',
                 'design_versions.version_number as current_version_number',
+                'design_versions.created_at as current_version_submitted_at',
                 DB::raw('(SELECT COUNT(*) FROM design_versions as dv_count WHERE dv_count.ticket_id = design_tickets.id) as versions_count')
             );
 
@@ -1354,42 +1355,92 @@ class DesignController extends Controller
 
     /**
      * @route GET /api/design/team-capacity
-     * PDF Module 4: Per-designer load panel (open tickets, hours committed this week, next free slot, skill tags)
+     * PDF Module 4: Per-designer load panel (open tickets, hours committed, overdue, upcoming deadlines, conflicts)
      */
-    public function getTeamCapacity()
+    public function getTeamCapacity(Request $request)
     {
+        $auth = $this->requireAuthUser($request);
+        $authRole = strtolower((string) ($auth->role ?? ''));
+        $authPerms = is_array($auth->permissions ?? null) ? $auth->permissions : [];
+        $isHeadOrAdmin = in_array($authRole, ['design_head', 'admin'], true) || in_array('system.admin', $authPerms, true);
+
         // Get all active design team members (design_user_profiles) + design_head
         $profiles = DB::table('design_user_profiles')->get()->keyBy('user_id');
         $profileUserIds = $profiles->where('is_active', 1)->pluck('user_id')->toArray();
 
         $users = DB::table('users')
-            ->whereIn('id', $profileUserIds)
-            ->orWhere('role', 'design_head')
+            ->where(function ($q) use ($profileUserIds) {
+                $q->whereIn('id', $profileUserIds)
+                  ->orWhere('role', 'design_head');
+            })
             ->select('id', 'name', 'email', 'role', 'avatar')
-            ->get();
+            ->get()
+            ->unique('id')
+            ->values();
 
         $now = Carbon::now();
-        $startOfWeek = $now->copy()->startOfWeek();
-        $endOfWeek = $now->copy()->endOfWeek();
 
-        $capacityReport = $users->map(function ($u) use ($profiles, $startOfWeek, $endOfWeek) {
+        $capacityReport = $users->map(function ($u) use ($profiles, $now, $isHeadOrAdmin, $auth) {
             $prof = $profiles->get($u->id);
-            $weeklyCap = $prof ? $prof->weekly_capacity_hours : ($u->role === 'design_head' ? 30 : 20);
+            $hasDefinedCapacity = $prof && $prof->weekly_capacity_hours !== null;
+            $weeklyCap = $hasDefinedCapacity ? (int) $prof->weekly_capacity_hours : ($u->role === 'design_head' ? 30 : null);
             $skills = $prof ? json_decode($prof->skill_tags ?? '[]', true) : ['UI', 'General Design'];
 
             // Fetch open tickets
             $openTickets = DB::table('design_tickets')
                 ->where('assigned_to', $u->id)
                 ->whereNotIn('status', ['Approved', 'Closed', 'Cancelled'])
+                ->orderByRaw('COALESCE(committed_delivery_date, required_by) ASC')
                 ->get();
 
-            // Calculate hours committed this week
-            $hoursCommitted = $openTickets->sum('estimated_hours');
-            $utilizationPct = $weeklyCap > 0 ? round(($hoursCommitted / $weeklyCap) * 100) : 0;
+            // Calculate hours committed
+            $hoursCommitted = round((float) $openTickets->sum('estimated_hours'), 1);
+            $utilizationPct = ($weeklyCap && $weeklyCap > 0) ? round(($hoursCommitted / $weeklyCap) * 100) : null;
+            $availableCapacity = ($weeklyCap !== null) ? round(max(0, $weeklyCap - $hoursCommitted), 1) : null;
 
             // Determine next free slot
             $latestDue = $openTickets->max('committed_delivery_date');
             $nextFreeSlot = $latestDue ? Carbon::parse($latestDue)->addHours(4)->format('M d, H:i') : 'Immediate Availability';
+
+            $overdueList = [];
+            $upcomingList = [];
+            $dueDateCounts = [];
+
+            foreach ($openTickets as $ot) {
+                $dueRaw = $ot->committed_delivery_date ?: $ot->required_by;
+                $dueDateStr = $dueRaw ? Carbon::parse($dueRaw)->toDateString() : null;
+                if ($dueDateStr) {
+                    $dueDateCounts[$dueDateStr] = ($dueDateCounts[$dueDateStr] ?? 0) + 1;
+                }
+
+                $summary = [
+                    'id' => $ot->id,
+                    'ticket_number' => $ot->ticket_number,
+                    'title' => $ot->title,
+                    'status' => $ot->status,
+                    'priority' => $ot->priority,
+                    'due_date' => $dueRaw,
+                    'estimated_hours' => (float) ($ot->estimated_hours ?? 0),
+                ];
+
+                if ($dueRaw && Carbon::parse($dueRaw)->lt($now)) {
+                    $overdueList[] = $summary;
+                } elseif ($dueRaw) {
+                    $upcomingList[] = $summary;
+                }
+            }
+
+            $conflicts = [];
+            foreach ($dueDateCounts as $dateStr => $cnt) {
+                if ($cnt >= 2) {
+                    $conflicts[] = "{$cnt} deliverables due on {$dateStr}";
+                }
+            }
+            if ($weeklyCap !== null && $hoursCommitted > $weeklyCap) {
+                $conflicts[] = "Committed {$hoursCommitted}h exceeds {$weeklyCap}h/week capacity";
+            }
+
+            $canSeeDetails = $isHeadOrAdmin || ((int) $u->id === (int) $auth->id);
 
             return [
                 'user_id' => $u->id,
@@ -1399,9 +1450,14 @@ class DesignController extends Controller
                 'avatar' => $u->avatar,
                 'skill_tags' => $skills,
                 'weekly_capacity_hours' => $weeklyCap,
+                'available_capacity_hours' => $availableCapacity,
                 'hours_committed_this_week' => $hoursCommitted,
                 'open_tickets_count' => $openTickets->count(),
-                'utilization_percentage' => $utilizationPct,
+                'overdue_count' => count($overdueList),
+                'overdue_tickets' => $canSeeDetails ? array_slice($overdueList, 0, 5) : [],
+                'upcoming_deadlines' => $canSeeDetails ? array_slice($upcomingList, 0, 5) : [],
+                'scheduling_conflicts' => $canSeeDetails ? $conflicts : [],
+                'utilization_percentage' => $utilizationPct ?? 0,
                 'next_free_slot' => $nextFreeSlot,
                 'is_active' => $prof ? (bool)$prof->is_active : true,
             ];
@@ -1431,11 +1487,18 @@ class DesignController extends Controller
     {
         $startParam = $request->query('start_date');
         $startDate = $startParam ? Carbon::parse($startParam)->startOfDay() : Carbon::now()->startOfDay();
-        $days = (int)($request->query('days', 14));
-        if ($days <= 0 || $days > 31) {
-            $days = 14;
+        $endParam = $request->query('end_date');
+        if ($endParam) {
+            $endDate = Carbon::parse($endParam)->endOfDay();
+            $days = max(1, min(90, $startDate->diffInDays($endDate) + 1));
+            $endDate = (clone $startDate)->addDays($days - 1)->endOfDay();
+        } else {
+            $days = (int)($request->query('days', 14));
+            if ($days <= 0 || $days > 90) {
+                $days = 14;
+            }
+            $endDate = (clone $startDate)->addDays($days - 1)->endOfDay();
         }
-        $endDate = (clone $startDate)->addDays($days - 1)->endOfDay();
 
         $deliveries = DB::table('design_tickets')
             ->leftJoin('users as designers', 'design_tickets.assigned_to', '=', 'designers.id')
@@ -1525,11 +1588,15 @@ class DesignController extends Controller
         $allTickets = DB::table('design_tickets')
             ->leftJoin('projects', 'design_tickets.project_id', '=', 'projects.id')
             ->leftJoin('users as requesters', 'design_tickets.requester_id', '=', 'requesters.id')
+            ->leftJoin('users as assignees', 'design_tickets.assigned_to', '=', 'assignees.id')
             ->select(
                 'design_tickets.*',
                 'projects.title as project_title',
                 'projects.client_name as project_client_name',
-                'requesters.name as requester_name'
+                'requesters.name as requester_name',
+                'assignees.name as assigned_to_name',
+                'assignees.email as assigned_to_email',
+                'assignees.role as assigned_to_role'
             )
             ->get()
             ->map(function ($t) use ($projectScope) {
@@ -1541,8 +1608,19 @@ class DesignController extends Controller
         $divisionFilter = $request->query('division', 'all');
         $workTypeFilter = $request->query('work_type', 'all');
         $statusFilter = $request->query('status', 'all');
+        $userFilter = $request->query('assigned_to', 'all');
+        $startDateFilter = $request->query('start_date');
+        $endDateFilter = $request->query('end_date');
 
-        $tickets = $allTickets->filter(function ($t) use ($projectFilter, $divisionFilter, $workTypeFilter, $statusFilter) {
+        $authRole = strtolower((string) ($auth->role ?? ''));
+        $authPerms = is_array($auth->permissions ?? null) ? $auth->permissions : [];
+        $isHeadOrAdmin = in_array($authRole, ['design_head', 'admin'], true) || in_array('system.admin', $authPerms, true);
+
+        if (!$isHeadOrAdmin && $userFilter !== 'all' && (string) $userFilter !== (string) ($auth->id ?? '')) {
+            return response()->json(['error' => 'Forbidden: You may only view your own user report.'], 403);
+        }
+
+        $tickets = $allTickets->filter(function ($t) use ($projectFilter, $divisionFilter, $workTypeFilter, $statusFilter, $userFilter, $startDateFilter, $endDateFilter) {
             if ($projectFilter !== 'all') {
                 if (is_numeric($projectFilter)) {
                     if ((int) $t->project_id !== (int) $projectFilter) return false;
@@ -1556,6 +1634,19 @@ class DesignController extends Controller
                 if ($statusFilter === 'completed' && !in_array($t->status, ['Approved', 'Closed'], true)) return false;
                 if ($statusFilter === 'pending' && in_array($t->status, ['Approved', 'Closed', 'Cancelled'], true)) return false;
                 if (!in_array($statusFilter, ['completed', 'pending'], true) && $t->status !== $statusFilter) return false;
+            }
+            if ($userFilter !== 'all') {
+                if ($userFilter === 'unassigned') {
+                    if (!empty($t->assigned_to)) return false;
+                } elseif (is_numeric($userFilter)) {
+                    if ((int) $t->assigned_to !== (int) $userFilter) return false;
+                }
+            }
+            if (!empty($startDateFilter) && !empty($t->created_at)) {
+                if (Carbon::parse($t->created_at)->lt(Carbon::parse($startDateFilter)->startOfDay())) return false;
+            }
+            if (!empty($endDateFilter) && !empty($t->created_at)) {
+                if (Carbon::parse($t->created_at)->gt(Carbon::parse($endDateFilter)->endOfDay())) return false;
             }
             return true;
         })->values();
@@ -1651,6 +1742,47 @@ class DesignController extends Controller
             ->orderBy('title', 'asc')
             ->get();
 
+        // 6. User-Wise Summary & Effort (scoped for non-head users)
+        $now = Carbon::now();
+        $userScopedTickets = $isHeadOrAdmin
+            ? $tickets
+            : $tickets->filter(fn ($t) => (int) ($t->assigned_to ?? 0) === (int) ($auth->id ?? 0))->values();
+
+        $byUser = $userScopedTickets->groupBy(fn ($t) => $t->assigned_to ? (string) $t->assigned_to : 'unassigned')
+            ->map(function ($group, $key) use ($now) {
+                $first = $group->first();
+                $isUnassigned = ($key === 'unassigned');
+                $overdueCount = $group->filter(function ($t) use ($now) {
+                    if (in_array($t->status, ['Approved', 'Closed', 'Cancelled'], true)) return false;
+                    $dueRaw = $t->committed_delivery_date ?: $t->required_by;
+                    return $dueRaw && Carbon::parse($dueRaw)->lt($now);
+                })->count();
+
+                return [
+                    'user_id' => $isUnassigned ? null : (int) $first->assigned_to,
+                    'name' => $isUnassigned ? 'Unassigned Queue' : ($first->assigned_to_name ?: "User #{$first->assigned_to}"),
+                    'email' => $isUnassigned ? null : ($first->assigned_to_email ?? null),
+                    'role' => $isUnassigned ? null : ($first->assigned_to_role ?? null),
+                    'total_requests' => $group->count(),
+                    'completed_requests' => $group->whereIn('status', ['Approved', 'Closed'])->count(),
+                    'pending_requests' => $group->whereNotIn('status', ['Approved', 'Closed', 'Cancelled'])->count(),
+                    'overdue_requests' => $overdueCount,
+                    'estimated_hours' => round((float) $group->sum('estimated_hours'), 1),
+                    'actual_logged_hours' => round((float) $group->sum('actual_hours_logged'), 1),
+                ];
+            })->sortByDesc('total_requests')->values();
+
+        $availableDesigners = [];
+        if ($isHeadOrAdmin) {
+            $profileIds = DB::table('design_user_profiles')->pluck('user_id')->toArray();
+            $availableDesigners = DB::table('users')
+                ->whereIn('id', $profileIds)
+                ->orWhere('role', 'design_head')
+                ->select('id', 'name', 'role')
+                ->orderBy('name', 'asc')
+                ->get();
+        }
+
         return response()->json([
             'status' => 'success',
             'metrics' => [
@@ -1661,6 +1793,8 @@ class DesignController extends Controller
             ],
             'projectSummary' => $projectSummary,
             'byProject' => $byProject,
+            'byUser' => $byUser,
+            'availableDesigners' => $availableDesigners,
             'availableProjects' => $availableProjects,
             'byDivision' => $byDivision,
             'byWorkType' => $byWorkType,
@@ -1928,10 +2062,16 @@ class DesignController extends Controller
 
     /**
      * @route GET /api/design/users
-     * Team Management: View Design Team members with capacity, skills, workload
+     * Team Management: View Design Team members with capacity, skills, workload & assigned work
      */
-    public function getDesignUsers()
+    public function getDesignUsers(Request $request)
     {
+        $auth = $this->requireAuthUser($request);
+        $authRole = strtolower((string) ($auth->role ?? ''));
+        $authPerms = is_array($auth->permissions ?? null) ? $auth->permissions : [];
+        $isHeadOrAdmin = in_array($authRole, ['design_head', 'admin'], true) || in_array('system.admin', $authPerms, true);
+        $projectScope = $this->resolveUserProjectScope($auth);
+
         $profiles = DB::table('design_user_profiles')->get()->keyBy('user_id');
         $profileUserIds = $profiles->keys()->toArray();
 
@@ -1955,7 +2095,42 @@ class DesignController extends Controller
             ->get()
             ->keyBy('assigned_to');
 
-        $result = $users->map(function ($u) use ($profiles, $workloads) {
+        // Load assigned requests grouped by assigned_to (scoped so non-head users only receive their own)
+        $assignedTicketsQuery = DB::table('design_tickets')
+            ->leftJoin('projects', 'design_tickets.project_id', '=', 'projects.id')
+            ->whereNotNull('design_tickets.assigned_to')
+            ->whereNotIn('design_tickets.status', ['Cancelled'])
+            ->select(
+                'design_tickets.id',
+                'design_tickets.ticket_number',
+                'design_tickets.title',
+                'design_tickets.assigned_to',
+                'design_tickets.status',
+                'design_tickets.priority',
+                'design_tickets.committed_delivery_date',
+                'design_tickets.required_by',
+                'design_tickets.estimated_hours',
+                'design_tickets.actual_hours_logged',
+                'design_tickets.project_id',
+                'design_tickets.type_specific_fields',
+                'projects.title as project_title',
+                'projects.client_name as project_client_name'
+            )
+            ->orderByRaw("CASE WHEN design_tickets.status IN ('Approved','Closed') THEN 1 ELSE 0 END ASC")
+            ->orderByRaw('COALESCE(design_tickets.committed_delivery_date, design_tickets.required_by) ASC');
+
+        if (!$isHeadOrAdmin) {
+            $assignedTicketsQuery->where('design_tickets.assigned_to', $auth->id);
+        }
+
+        $ticketsByUser = $assignedTicketsQuery->get()->map(function ($t) use ($projectScope) {
+            $t->type_specific_fields = json_decode($t->type_specific_fields ?? '{}', true) ?: [];
+            $this->normalizeProjectMetadata($t, $projectScope);
+            unset($t->type_specific_fields);
+            return $t;
+        })->groupBy('assigned_to');
+
+        $result = $users->map(function ($u) use ($profiles, $workloads, $ticketsByUser, $isHeadOrAdmin, $auth) {
             $prof = $profiles->get($u->id);
             $wl = $workloads->get($u->id);
 
@@ -1964,6 +2139,9 @@ class DesignController extends Controller
             elseif ($u->role === 'director' || $u->id == 1) $designRole = 'Admin';
             elseif ($u->role === 'student') $designRole = 'Student Designer';
             else $designRole = 'Designer';
+
+            $canSeeAssigned = $isHeadOrAdmin || ((int) $u->id === (int) $auth->id);
+            $assignedRequests = $canSeeAssigned ? ($ticketsByUser->get($u->id)?->values()->all() ?? []) : [];
 
             return [
                 'id' => $u->id,
@@ -1979,6 +2157,7 @@ class DesignController extends Controller
                 'is_active' => $prof ? (bool)$prof->is_active : true,
                 'open_tickets_count' => $wl ? (int)$wl->open_tickets_count : 0,
                 'hours_committed_this_week' => $wl ? (float)$wl->hours_committed : 0,
+                'assigned_requests' => $assignedRequests,
                 'notification_preferences' => $prof ? json_decode($prof->notification_preferences ?? '{"in_app":true,"email":true}', true) : ['in_app' => true, 'email' => true],
                 'joining_date' => Carbon::parse($u->created_at)->format('Y-m-d'),
             ];
